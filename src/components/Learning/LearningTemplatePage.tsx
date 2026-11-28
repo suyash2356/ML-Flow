@@ -162,7 +162,7 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
                     <label>Difficulty:</label>
                     <select
                       value={selectedDifficulty}
-                      onChange={(e) => setSelectedDifficulty(e.target.value as any)}
+                      onChange={(e) => setSelectedDifficulty(e.target.value as 'all' | 'Beginner' | 'Intermediate' | 'Advanced')}
                     >
                       <option value="all">All Levels</option>
                       <option value="Beginner">Beginner</option>

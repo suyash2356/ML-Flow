@@ -42,8 +42,8 @@ export function DataTable<T>({
 
   const sortedData = [...data].sort((a, b) => {
     if (!sortKey) return 0;
-    const valA = (a as any)[sortKey];
-    const valB = (b as any)[sortKey];
+    const valA = String((a as Record<string, unknown>)[sortKey] ?? '');
+    const valB = String((b as Record<string, unknown>)[sortKey] ?? '');
     
     if (valA < valB) return sortDir === 'asc' ? -1 : 1;
     if (valA > valB) return sortDir === 'asc' ? 1 : -1;
@@ -92,7 +92,7 @@ export function DataTable<T>({
             >
               {columns.map((col) => (
                 <td key={col.key}>
-                  {col.render ? col.render(item) : String((item as any)[col.key] || '')}
+                  {col.render ? col.render(item) : String((item as Record<string, unknown>)[col.key] || '')}
                 </td>
               ))}
             </tr>

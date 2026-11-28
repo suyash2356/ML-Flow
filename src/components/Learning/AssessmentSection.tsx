@@ -195,7 +195,7 @@ export const AssessmentSection: React.FC<AssessmentSectionProps> = ({
               <div className="cert-meta-grid">
                 <div><span>Score</span><strong>{score}%</strong></div>
                 <div><span>Stage</span><strong>{stageName}</strong></div>
-                <div><span>Credential ID</span><strong>MLF-{Math.random().toString(36).substring(2, 9).toUpperCase()}</strong></div>
+                <div><span>Credential ID</span><strong>MLF-{stageName.slice(0, 3).toUpperCase()}-{score}00</strong></div>
               </div>
               <div className="cert-badges-row">
                 <span className="cert-pill">✓ Verified Skills</span>

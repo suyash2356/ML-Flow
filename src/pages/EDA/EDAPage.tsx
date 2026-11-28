@@ -8,7 +8,8 @@ interface EDAPageProps {
   onOpenWorkspace: (project: Project) => void;
 }
 
-export function EDAPage({}: EDAPageProps) {
+export function EDAPage(_props: EDAPageProps) {
+  void _props;
   return (
     <div className="eda-page-container" style={{ width: '100%' }}>
       <LearningTemplatePage

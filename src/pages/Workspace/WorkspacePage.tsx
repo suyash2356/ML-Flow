@@ -307,11 +307,12 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        execute(true);
+        void execute(true);
       }
     };
-    window.addEventListener('keydown',key);
+    window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, nodes, connections]);
 
   return (

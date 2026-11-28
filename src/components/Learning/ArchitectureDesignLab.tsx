@@ -69,7 +69,7 @@ export function ArchitectureDesignLab() {
 
   const addLayer = (type: LayerBlock['type']) => {
     const newL: LayerBlock = {
-      id: `layer-${Date.now()}`,
+      id: `layer-${layers.length + 1}-${type.toLowerCase()}`,
       name: `${type} Block`,
       type,
       tensorShape: '(Batch, 64)',

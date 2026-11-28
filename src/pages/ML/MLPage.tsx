@@ -8,7 +8,8 @@ interface MLPageProps {
   onOpenWorkspace: (project: Project) => void;
 }
 
-export function MLPage({}: MLPageProps) {
+export function MLPage(_props: MLPageProps) {
+  void _props;
   return (
     <div className="ml-page-container" style={{ width: '100%' }}>
       <LearningTemplatePage

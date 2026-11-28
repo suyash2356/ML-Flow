@@ -8,7 +8,8 @@ interface DLPageProps {
   onOpenWorkspace: (project: Project) => void;
 }
 
-export function DLPage({}: DLPageProps) {
+export function DLPage(_props: DLPageProps) {
+  void _props;
   return (
     <div className="dl-page-container" style={{ width: '100%' }}>
       <LearningTemplatePage
