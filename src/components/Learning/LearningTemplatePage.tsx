@@ -233,7 +233,7 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
 
           {/* TAB 4: COMMUNITY IN CONTEXT */}
           {activeTab === 'community' && (
-            <CommunityInContext topicTitle={pageTitle} />
+            <CommunityInContext topicTitle={pageTitle} category={category} />
           )}
 
           {/* TAB 5: ASSESSMENT & CERTIFICATION */}
