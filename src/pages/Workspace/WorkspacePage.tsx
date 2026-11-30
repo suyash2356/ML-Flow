@@ -311,76 +311,76 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [selected, nodes, connections]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, nodes, connections]);
 
-return (
-  <div className="workspace-page">
-    <ProjectHeader
-      project={project}
-      name={name}
-      onNameChange={setName}
-      onRunNode={() => execute(false)}
-      onRunFlow={() => execute(true)}
-      canRunNode={Boolean(selected)}
-      onAction={menuAction}
-      onNavigate={onNavigate}
-      onNameSave={saveProjectName}
-      saveStatus={workflowLoadedProjectId === project?.id ? saveStatus : 'saving'}
-    />
+  return (
+    <div className="workspace-page">
+      <ProjectHeader
+        project={project}
+        name={name}
+        onNameChange={setName}
+        onRunNode={() => execute(false)}
+        onRunFlow={() => execute(true)}
+        canRunNode={Boolean(selected)}
+        onAction={menuAction}
+        onNavigate={onNavigate}
+        onNameSave={saveProjectName}
+        saveStatus={workflowLoadedProjectId === project?.id ? saveStatus : 'saving'}
+      />
 
-    {workflowError && <p className="workspace-page__save-error" role="alert">{workflowError}</p>}
+      {workflowError && <p className="workspace-page__save-error" role="alert">{workflowError}</p>}
 
-    <div className="workspace-page__body">
-      {project && workflowLoadedProjectId !== project.id && (
-        <div className="workspace-page__workflow-loading" role={workflowError ? 'alert' : 'status'}>
-          {workflowError ? (
-            <><span>Saved workflow could not be loaded. Nothing has been overwritten.</span><button type="button" onClick={() => setWorkflowRetry((value) => value + 1)}>Retry</button></>
-          ) : 'Loading saved workflow...'}
-        </div>
-      )}
-      <NodeLibrary onAdd={(item) => add(item)} />
-      <section className="workspace-page__canvas">
-        <PipelineCanvas
-          nodes={nodes}
-          connections={connections}
-          selectedId={selectedId}
-          connectingSourceId={connectingSourceId}
-          zoom={zoom}
-          onSelect={setSelectedId}
-          onMove={move}
-          onAdd={add}
-          onConnect={connect}
-          onDisconnect={(id) => {
-            setConnections((list) => list.filter((connection) => connection.id !== id));
-            setLogs((log) => [...log, '> Connection removed.']);
-          }}
-          onDisconnectNode={disconnectNode}
-          onDeleteNode={removeNode}
-          onConnectNearest={(id) => connectNearest(id, 2)}
-          onCancelTargetConnect={() => setConnectingSourceId(undefined)}
-          onZoom={setZoom}
-        />
-        <NodeInspector
-          node={selected}
-          allNodes={nodes}
-          isTargeting={selected ? connectingSourceId === selected.id : false}
-          onClose={() => setSelectedId(undefined)}
-          onRun={() => execute(false)}
-          onDelete={() => selected && removeNode(selected.id)}
-          onDisconnect={() => selected && disconnectNode(selected.id)}
-          onConnectNearest={() => selected && connectNearest(selected.id, 2)}
-          onConnectTarget={(targetId) => selected && connect(selected.id, targetId)}
-          onStartTargetConnect={() =>
-            selected &&
-            setConnectingSourceId((prev) => (prev === selected.id ? undefined : selected.id))
-          }
-        />
-        <ZoomControls zoom={zoom} onChange={setZoom} onFit={() => setZoom(0.85)} />
-      </section>
+      <div className="workspace-page__body">
+        {project && workflowLoadedProjectId !== project.id && (
+          <div className="workspace-page__workflow-loading" role={workflowError ? 'alert' : 'status'}>
+            {workflowError ? (
+              <><span>Saved workflow could not be loaded. Nothing has been overwritten.</span><button type="button" onClick={() => setWorkflowRetry((value) => value + 1)}>Retry</button></>
+            ) : 'Loading saved workflow...'}
+          </div>
+        )}
+        <NodeLibrary onAdd={(item) => add(item)} />
+        <section className="workspace-page__canvas">
+          <PipelineCanvas
+            nodes={nodes}
+            connections={connections}
+            selectedId={selectedId}
+            connectingSourceId={connectingSourceId}
+            zoom={zoom}
+            onSelect={setSelectedId}
+            onMove={move}
+            onAdd={add}
+            onConnect={connect}
+            onDisconnect={(id) => {
+              setConnections((list) => list.filter((connection) => connection.id !== id));
+              setLogs((log) => [...log, '> Connection removed.']);
+            }}
+            onDisconnectNode={disconnectNode}
+            onDeleteNode={removeNode}
+            onConnectNearest={(id) => connectNearest(id, 2)}
+            onCancelTargetConnect={() => setConnectingSourceId(undefined)}
+            onZoom={setZoom}
+          />
+          <NodeInspector
+            node={selected}
+            allNodes={nodes}
+            isTargeting={selected ? connectingSourceId === selected.id : false}
+            onClose={() => setSelectedId(undefined)}
+            onRun={() => execute(false)}
+            onDelete={() => selected && removeNode(selected.id)}
+            onDisconnect={() => selected && disconnectNode(selected.id)}
+            onConnectNearest={() => selected && connectNearest(selected.id, 2)}
+            onConnectTarget={(targetId) => selected && connect(selected.id, targetId)}
+            onStartTargetConnect={() =>
+              selected &&
+              setConnectingSourceId((prev) => (prev === selected.id ? undefined : selected.id))
+            }
+          />
+          <ZoomControls zoom={zoom} onChange={setZoom} onFit={() => setZoom(0.85)} />
+        </section>
+      </div>
+      <OutputPanel nodes={nodes} runs={runs} logs={logs} height={panelHeight} onResize={setPanelHeight} />
     </div>
-    <OutputPanel nodes={nodes} runs={runs} logs={logs} height={panelHeight} onResize={setPanelHeight} />
-  </div>
-);
+  );
 }
 
