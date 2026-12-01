@@ -5,6 +5,8 @@ import type {
   LearningModuleNode,
   LearningCategory,
   DatasetItem,
+  NavigationPage,
+  Project,
 } from '../../types';
 import { MOCK_DATASETS } from '../../config/mockData';
 import { LearningHero } from './LearningHero';
@@ -27,6 +29,7 @@ interface LearningTemplatePageProps {
   stages: LearningStage[];
   cards: EncyclopediaCardData[];
   defaultTab?: 'encyclopedia' | 'wizard' | 'arch-lab' | 'community' | 'assessment';
+  onOpenWorkspace?: (project: Project, options?: { readOnly?: boolean; returnTo?: NavigationPage }) => void;
 }
 
 export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
@@ -39,6 +42,7 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
   stages,
   cards,
   defaultTab = 'encyclopedia',
+  onOpenWorkspace,
 }) => {
   const [activeTab, setActiveTab] = useState<'encyclopedia' | 'wizard' | 'arch-lab' | 'community' | 'assessment'>(defaultTab);
   const [selectedModuleId, setSelectedModuleId] = useState<string>('m1');
@@ -233,7 +237,16 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
 
           {/* TAB 4: COMMUNITY IN CONTEXT */}
           {activeTab === 'community' && (
-            <CommunityInContext topicTitle={pageTitle} category={category} />
+            <CommunityInContext
+              topicTitle={pageTitle}
+              category={category}
+              onInspectProject={(proj) =>
+                onOpenWorkspace?.(proj, {
+                  readOnly: true,
+                  returnTo: category.toLowerCase() as NavigationPage,
+                })
+              }
+            />
           )}
 
           {/* TAB 5: ASSESSMENT & CERTIFICATION */}

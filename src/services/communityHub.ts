@@ -270,6 +270,38 @@ export async function toggleDiscussionVote(
   return true;
 }
 
+export async function updateDiscussion(
+  discussionId: string,
+  authorId: string,
+  content: string,
+): Promise<string> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('learning_discussions')
+    .update({ content, updated_at: new Date().toISOString() })
+    .eq('id', discussionId)
+    .eq('author_id', authorId)
+    .select('content')
+    .single();
+
+  if (error) throw error;
+  return (data as { content: string }).content;
+}
+
+export async function deleteDiscussion(
+  discussionId: string,
+  authorId: string,
+): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('learning_discussions')
+    .delete()
+    .eq('id', discussionId)
+    .eq('author_id', authorId);
+
+  if (error) throw error;
+}
+
 // ─────── Peer Solutions ───────
 export async function listUserProjects(userId: string): Promise<UserProjectOption[]> {
   const client = requireSupabase();
@@ -409,6 +441,62 @@ export async function toggleSolutionVote(
 
   void logCommunityInteraction(userId, category, 'solution', solutionId, 'upvote');
   return true;
+}
+
+export async function updatePeerSolution(
+  solutionId: string,
+  authorId: string,
+  input: CreatePeerSolutionInput,
+): Promise<PeerSolutionItem> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('peer_solutions')
+    .update({
+      title: input.title,
+      algorithm: input.algorithm,
+      metric_label: input.metric_label,
+      tags: input.tags,
+      source_project_id: input.source_project_id,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', solutionId)
+    .eq('author_id', authorId)
+    .select(
+      'id, author_id, category, topic_title, title, algorithm, metric_label, tags, source_project_id, upvotes_count, created_at, author:profiles!author_id(id, username, display_name, headline, avatar_url)',
+    )
+    .single();
+
+  if (error) throw error;
+  const row = data as RawSolutionRow;
+  return {
+    id: row.id,
+    author_id: row.author_id,
+    category: row.category,
+    topic_title: row.topic_title,
+    title: row.title,
+    algorithm: row.algorithm,
+    metric_label: row.metric_label,
+    tags: row.tags ?? [],
+    source_project_id: row.source_project_id,
+    upvotes_count: row.upvotes_count ?? 0,
+    created_at: row.created_at,
+    author: unwrapAuthor(row.author),
+    has_upvoted: false,
+  };
+}
+
+export async function deletePeerSolution(
+  solutionId: string,
+  authorId: string,
+): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('peer_solutions')
+    .delete()
+    .eq('id', solutionId)
+    .eq('author_id', authorId);
+
+  if (error) throw error;
 }
 
 // ─────── Inspect Flow: load another user's project pipeline (read-only) ───────

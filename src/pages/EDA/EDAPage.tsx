@@ -5,15 +5,15 @@ import { LearningTemplatePage } from '../../components/Learning/LearningTemplate
 interface EDAPageProps {
   onNavigate: (page: NavigationPage) => void;
   onStartEDAProject: () => void;
-  onOpenWorkspace: (project: Project) => void;
+  onOpenWorkspace: (project: Project, options?: { readOnly?: boolean; returnTo?: NavigationPage }) => void;
 }
 
-export function EDAPage(_props: EDAPageProps) {
-  void _props;
+export function EDAPage({ onOpenWorkspace }: EDAPageProps) {
   return (
     <div className="eda-page-container" style={{ width: '100%' }}>
       <LearningTemplatePage
         category="EDA"
+        onOpenWorkspace={onOpenWorkspace}
         pageTitle="Exploratory Data Analysis"
         pageSubtitle="Understand data distributions, uncover correlations, clean anomalies, and engineer robust features before model training."
         categoryBadge="Phase 01 · Data Foundations"

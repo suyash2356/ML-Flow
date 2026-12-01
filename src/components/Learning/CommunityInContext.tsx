@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../Auth/AuthContext';
 import { Modal } from '../Modal';
+import type { Project } from '../../types';
 import {
   createDiscussion,
   createPeerSolution,
+  deleteDiscussion,
+  deletePeerSolution,
   listDiscussions,
   listPeerSolutions,
   listUserProjects,
@@ -11,6 +14,8 @@ import {
   logCommunityInteraction,
   toggleDiscussionVote,
   toggleSolutionVote,
+  updateDiscussion,
+  updatePeerSolution,
   type DiscussionItem,
   type LearningCategory,
   type PeerSolutionItem,
@@ -22,6 +27,7 @@ import './CommunityInContext.css';
 interface CommunityInContextProps {
   topicTitle: string;
   category: LearningCategory;
+  onInspectProject?: (project: Project) => void;
 }
 
 function relativeTime(iso: string): string {
@@ -48,6 +54,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
 export const CommunityInContext: React.FC<CommunityInContextProps> = ({
   topicTitle,
   category,
+  onInspectProject,
 }) => {
   const { session } = useAuth();
   const currentUserId = session?.user.id ?? '';
@@ -63,13 +70,18 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
   const [replyingToId, setReplyingToId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
 
+  // Edit Discussion / Reply state
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState('');
+
   // Inspect Flow state
   const [inspectData, setInspectData] = useState<SharedProjectForInspect | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectOpen, setInspectOpen] = useState(false);
 
-  // Share Solution state
+  // Share / Edit Solution state
   const [isShareOpen, setIsShareOpen] = useState(false);
+  const [editingSolutionId, setEditingSolutionId] = useState<string | null>(null);
   const [userProjects, setUserProjects] = useState<UserProjectOption[]>([]);
   const [shareForm, setShareForm] = useState({
     source_project_id: '',
@@ -181,6 +193,61 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
     }
   };
 
+  const handleSaveCommentEdit = async (discussionId: string, parentId: string | null) => {
+    if (!editingCommentText.trim() || !currentUserId) return;
+    setError(null);
+    try {
+      const updated = await updateDiscussion(
+        discussionId,
+        currentUserId,
+        editingCommentText.trim(),
+      );
+      if (parentId) {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === parentId
+              ? {
+                  ...c,
+                  replies: c.replies.map((r) =>
+                    r.id === discussionId ? { ...r, content: updated } : r,
+                  ),
+                }
+              : c,
+          ),
+        );
+      } else {
+        setComments((prev) =>
+          prev.map((c) => (c.id === discussionId ? { ...c, content: updated } : c)),
+        );
+      }
+      setEditingCommentId(null);
+      setEditingCommentText('');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to update post.'));
+    }
+  };
+
+  const handleDeleteComment = async (discussionId: string, parentId: string | null) => {
+    if (!currentUserId) return;
+    setError(null);
+    try {
+      await deleteDiscussion(discussionId, currentUserId);
+      if (parentId) {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === parentId
+              ? { ...c, replies: c.replies.filter((r) => r.id !== discussionId) }
+              : c,
+          ),
+        );
+      } else {
+        setComments((prev) => prev.filter((c) => c.id !== discussionId));
+      }
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete post.'));
+    }
+  };
+
   // ─── Solution handlers ───
 
   const handleVoteSolution = async (sol: PeerSolutionItem) => {
@@ -211,15 +278,30 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
   };
 
   const handleInspectSolution = async (sol: PeerSolutionItem) => {
+    if (currentUserId) {
+      void logCommunityInteraction(currentUserId, category, 'solution', sol.id, 'inspect_flow');
+    }
+    if (onInspectProject) {
+      const sharedProj: Project = {
+        id: sol.source_project_id,
+        name: sol.title,
+        type: category,
+        description: `${sol.algorithm} · ${sol.metric_label}`,
+        datasetName: 'Shared Pipeline',
+        lastModified: relativeTime(sol.created_at),
+        status: 'Completed',
+        nodesCount: 0,
+      };
+      onInspectProject(sharedProj);
+      return;
+    }
+
     setInspectLoading(true);
     setInspectOpen(true);
     setInspectData(null);
     try {
       const data = await loadSharedProjectForInspect(sol.source_project_id);
       setInspectData(data);
-      if (currentUserId) {
-        void logCommunityInteraction(currentUserId, category, 'solution', sol.id, 'inspect_flow');
-      }
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to load pipeline flow.'));
       setInspectOpen(false);
@@ -228,7 +310,26 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
     }
   };
 
-  const openShareModal = async () => {
+  const openShareModal = async (sol?: PeerSolutionItem) => {
+    if (sol) {
+      setEditingSolutionId(sol.id);
+      setShareForm({
+        source_project_id: sol.source_project_id,
+        title: sol.title,
+        algorithm: sol.algorithm,
+        metric_label: sol.metric_label,
+        tags: sol.tags.join(', '),
+      });
+    } else {
+      setEditingSolutionId(null);
+      setShareForm({
+        source_project_id: '',
+        title: '',
+        algorithm: '',
+        metric_label: '',
+        tags: '',
+      });
+    }
     setIsShareOpen(true);
     if (currentUserId) {
       try {
@@ -250,18 +351,42 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
         .map((t) => t.trim())
         .filter(Boolean);
 
-      const created = await createPeerSolution(currentUserId, category, topicTitle, {
+      const payload = {
         title: shareForm.title.trim(),
         algorithm: shareForm.algorithm.trim(),
         metric_label: shareForm.metric_label.trim() || 'Baseline',
         tags,
         source_project_id: shareForm.source_project_id,
-      });
-      setSolutions((prev) => [created, ...prev]);
+      };
+
+      if (editingSolutionId) {
+        const updated = await updatePeerSolution(editingSolutionId, currentUserId, payload);
+        setSolutions((prev) =>
+          prev.map((s) =>
+            s.id === editingSolutionId ? { ...updated, has_upvoted: s.has_upvoted } : s,
+          ),
+        );
+      } else {
+        const created = await createPeerSolution(currentUserId, category, topicTitle, payload);
+        setSolutions((prev) => [created, ...prev]);
+      }
+
+      setEditingSolutionId(null);
       setShareForm({ source_project_id: '', title: '', algorithm: '', metric_label: '', tags: '' });
       setIsShareOpen(false);
     } catch (err) {
-      setError(getErrorMessage(err, 'Failed to share solution.'));
+      setError(getErrorMessage(err, 'Failed to save solution.'));
+    }
+  };
+
+  const handleDeleteSolution = async (solutionId: string) => {
+    if (!currentUserId) return;
+    setError(null);
+    try {
+      await deletePeerSolution(solutionId, currentUserId);
+      setSolutions((prev) => prev.filter((s) => s.id !== solutionId));
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete solution.'));
     }
   };
 
@@ -327,7 +452,31 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
                     </div>
                     <span className="comment-time">{relativeTime(comment.created_at)}</span>
                   </div>
-                  <p className="comment-text">{comment.content}</p>
+                  {editingCommentId === comment.id ? (
+                    <div className="comment-edit-box">
+                      <input
+                        type="text"
+                        value={editingCommentText}
+                        onChange={(e) => setEditingCommentText(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="post-tip-btn"
+                        onClick={() => void handleSaveCommentEdit(comment.id, null)}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="community-owner-btn"
+                        onClick={() => setEditingCommentId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="comment-text">{comment.content}</p>
+                  )}
                   <div className="comment-actions">
                     <button
                       type="button"
@@ -345,6 +494,27 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
                     >
                       Reply {comment.replies.length > 0 ? `(${comment.replies.length})` : ''}
                     </button>
+                    {comment.author_id === currentUserId && (
+                      <span className="community-owner-actions">
+                        <button
+                          type="button"
+                          className="community-owner-btn"
+                          onClick={() => {
+                            setEditingCommentId(comment.id);
+                            setEditingCommentText(comment.content);
+                          }}
+                        >
+                          ✎ Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="community-owner-btn danger"
+                          onClick={() => void handleDeleteComment(comment.id, null)}
+                        >
+                          🗑 Delete
+                        </button>
+                      </span>
+                    )}
                   </div>
 
                   {replyingToId === comment.id && (
@@ -376,7 +546,52 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
                             </span>
                             <span className="comment-time">{relativeTime(rep.created_at)}</span>
                           </div>
-                          <p className="comment-text">{rep.content}</p>
+                          {editingCommentId === rep.id ? (
+                            <div className="comment-edit-box">
+                              <input
+                                type="text"
+                                value={editingCommentText}
+                                onChange={(e) => setEditingCommentText(e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className="post-tip-btn"
+                                onClick={() => void handleSaveCommentEdit(rep.id, comment.id)}
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                className="community-owner-btn"
+                                onClick={() => setEditingCommentId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="comment-text">{rep.content}</p>
+                          )}
+                          {rep.author_id === currentUserId && (
+                            <div className="community-owner-actions">
+                              <button
+                                type="button"
+                                className="community-owner-btn"
+                                onClick={() => {
+                                  setEditingCommentId(rep.id);
+                                  setEditingCommentText(rep.content);
+                                }}
+                              >
+                                ✎ Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="community-owner-btn danger"
+                                onClick={() => void handleDeleteComment(rep.id, comment.id)}
+                              >
+                                🗑 Delete
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -452,6 +667,24 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
                       >
                         ▲ {sol.upvotes_count} {sol.has_upvoted ? 'Upvoted' : 'Upvote'}
                       </button>
+                      {sol.author_id === currentUserId && (
+                        <span className="community-owner-actions">
+                          <button
+                            type="button"
+                            className="community-owner-btn"
+                            onClick={() => void openShareModal(sol)}
+                          >
+                            ✎ Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="community-owner-btn danger"
+                            onClick={() => void handleDeleteSolution(sol.id)}
+                          >
+                            🗑 Delete
+                          </button>
+                        </span>
+                      )}
                       <button
                         type="button"
                         className="sol-inspect-btn"
@@ -523,11 +756,18 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
         )}
       </Modal>
 
-      {/* Share Solution Modal — pick a project to share */}
+      {/* Share / Edit Solution Modal — pick a project to share */}
       <Modal
         isOpen={isShareOpen}
-        onClose={() => setIsShareOpen(false)}
-        title={`Share ${category} Pipeline Solution`}
+        onClose={() => {
+          setIsShareOpen(false);
+          setEditingSolutionId(null);
+        }}
+        title={
+          editingSolutionId
+            ? `Edit ${category} Pipeline Solution`
+            : `Share ${category} Pipeline Solution`
+        }
       >
         <form className="share-solution-form" onSubmit={(e) => void handleShareSolution(e)}>
           <label>
@@ -592,7 +832,7 @@ export const CommunityInContext: React.FC<CommunityInContextProps> = ({
               Cancel
             </button>
             <button type="submit" className="post-tip-btn" disabled={!shareForm.source_project_id}>
-              Share Solution
+              {editingSolutionId ? 'Save Changes' : 'Share Solution'}
             </button>
           </div>
         </form>

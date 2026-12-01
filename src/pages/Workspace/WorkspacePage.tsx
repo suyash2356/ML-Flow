@@ -15,13 +15,15 @@ import './WorkspacePage.css';
 
 interface WorkspacePageProps {
   project?: Project;
+  readOnly?: boolean;
+  onBack?: () => void;
   onNavigate?: (page: NavigationPage) => void;
   onProjectUpdated?: (project: Project) => void;
 }
 
 type LibraryItem = { name: string; description: string; type: CanvasNodeData['type'] };
 
-export function WorkspacePage({ project, onNavigate, onProjectUpdated }: WorkspacePageProps) {
+export function WorkspacePage({ project, readOnly = false, onBack, onNavigate, onProjectUpdated }: WorkspacePageProps) {
   const { session } = useAuth();
   const mode = project?.type || 'ML';
   const starter = useMemo(
@@ -87,7 +89,7 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
   }, [project?.id, project?.name, starter, workflowRetry, workflowLoadedProjectId]);
 
   useEffect(() => {
-    if (!project?.id || workflowLoadedProjectId !== project.id) return;
+    if (readOnly || !project?.id || workflowLoadedProjectId !== project.id) return;
 
     const timer = window.setTimeout(() => {
       setSaveStatus('saving');
@@ -103,11 +105,12 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
     }, 700);
 
     return () => window.clearTimeout(timer);
-  }, [project?.id, session.user.id, workflowLoadedProjectId, nodes, connections]);
+  }, [readOnly, project?.id, session.user.id, workflowLoadedProjectId, nodes, connections]);
 
   const selected = nodes.find((n) => n.id === selectedId);
 
   const saveProjectName = () => {
+    if (readOnly) return;
     const trimmedName = name.trim();
     if (!project || !trimmedName || trimmedName === project.name) return;
     setSaveStatus('saving');
@@ -123,14 +126,17 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
       });
   };
 
-  const move = (id: string, x: number, y: number) =>
+  const move = (id: string, x: number, y: number) => {
+    if (readOnly) return;
     setNodes((list) => list.map((n) => (n.id === id ? { ...n, x, y } : n)));
+  };
 
   const add = (
     item: LibraryItem,
     x = 130 + nodes.length * 25,
     y = 140 + nodes.length * 18
   ) => {
+    if (readOnly) return;
     const id = `node-${Date.now()}`;
     setNodes((list) => [
       ...list,
@@ -141,7 +147,7 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
   };
 
   const connect = (nodeAId: string, nodeBId: string) => {
-    if (nodeAId === nodeBId) return;
+    if (readOnly || nodeAId === nodeBId) return;
     const nodeA = nodes.find((n) => n.id === nodeAId);
     const nodeB = nodes.find((n) => n.id === nodeBId);
     if (!nodeA || !nodeB) return;
@@ -226,6 +232,7 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
   };
 
   const removeNode = (nodeId: string) => {
+    if (readOnly) return;
     const nodeToRemove = nodes.find((n) => n.id === nodeId);
     setNodes((list) => list.filter((node) => node.id !== nodeId));
     setConnections((list) =>
@@ -237,6 +244,7 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
   };
 
   const disconnectNode = (nodeId: string) => {
+    if (readOnly) return;
     const nodeToDisconnect = nodes.find((n) => n.id === nodeId);
     setConnections((list) =>
       list.filter((connection) => connection.sourceId !== nodeId && connection.targetId !== nodeId)
@@ -329,6 +337,24 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
         saveStatus={workflowLoadedProjectId === project?.id ? saveStatus : 'saving'}
       />
 
+      {readOnly && (
+        <div
+          className="workspace-page__save-error"
+          style={{ background: 'rgba(232, 168, 92, 0.14)', borderColor: 'rgba(232, 168, 92, 0.35)', color: '#f3c68f', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+        >
+          <span>🔒 Read-only Inspect Mode — viewing shared pipeline (editing & saving disabled)</span>
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', borderRadius: '6px', padding: '4px 10px', cursor: 'pointer', fontSize: '0.78rem' }}
+            >
+              ← Back to Community Hub
+            </button>
+          )}
+        </div>
+      )}
+
       {workflowError && <p className="workspace-page__save-error" role="alert">{workflowError}</p>}
 
       <div className="workspace-page__body">
@@ -339,7 +365,7 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
             ) : 'Loading saved workflow...'}
           </div>
         )}
-        <NodeLibrary onAdd={(item) => add(item)} />
+        {!readOnly && <NodeLibrary onAdd={(item) => add(item)} />}
         <section className="workspace-page__canvas">
           <PipelineCanvas
             nodes={nodes}
@@ -352,6 +378,7 @@ export function WorkspacePage({ project, onNavigate, onProjectUpdated }: Workspa
             onAdd={add}
             onConnect={connect}
             onDisconnect={(id) => {
+              if (readOnly) return;
               setConnections((list) => list.filter((connection) => connection.id !== id));
               setLogs((log) => [...log, '> Connection removed.']);
             }}

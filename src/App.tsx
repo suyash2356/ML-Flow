@@ -21,6 +21,8 @@ function App() {
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState('');
   const [currentProject, setCurrentProject] = useState<Project | undefined>();
+  const [workspaceReadOnly, setWorkspaceReadOnly] = useState(false);
+  const [workspaceReturnPage, setWorkspaceReturnPage] = useState<NavigationPage | undefined>();
 
   useEffect(() => {
     let active = true;
@@ -44,10 +46,20 @@ function App() {
     setActiveNavId(id);
   };
 
-  const handleOpenWorkspace = (proj?: Project) => {
+  const handleOpenWorkspace = (
+    proj?: Project,
+    options?: { readOnly?: boolean; returnTo?: NavigationPage },
+  ) => {
+    const isReadOnly = Boolean(options?.readOnly);
+    setWorkspaceReadOnly(isReadOnly);
+    setWorkspaceReturnPage(options?.returnTo);
     if (proj) {
       setCurrentProject(proj);
-      setProjects((current) => current.some((project) => project.id === proj.id) ? current : [proj, ...current]);
+      if (!isReadOnly) {
+        setProjects((current) =>
+          current.some((project) => project.id === proj.id) ? current : [proj, ...current],
+        );
+      }
     }
     setActiveNavId('workspace');
   };
@@ -192,7 +204,22 @@ function App() {
   };
 
   if (activeNavId === 'workspace') {
-    return <WorkspacePage project={currentProject} onNavigate={handleNavSelect} onProjectUpdated={handleProjectUpdated} />;
+    return (
+      <WorkspacePage
+        project={currentProject}
+        readOnly={workspaceReadOnly}
+        onBack={
+          workspaceReturnPage
+            ? () => {
+                setWorkspaceReadOnly(false);
+                setActiveNavId(workspaceReturnPage);
+              }
+            : undefined
+        }
+        onNavigate={handleNavSelect}
+        onProjectUpdated={handleProjectUpdated}
+      />
+    );
   }
 
   const initials = (session.user.email || 'U').slice(0, 2).toUpperCase();
