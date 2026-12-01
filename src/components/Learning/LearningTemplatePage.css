@@ -6,25 +6,10 @@
 }
 
 .learning-content-layout {
-  display: grid;
-  grid-template-columns: 280px 1fr;
-  gap: 24px;
-  align-items: flex-start;
-}
-
-@media (max-width: 1024px) {
-  .learning-content-layout {
-    grid-template-columns: 1fr;
-  }
-}
-
-.learning-left-rail-wrap {
-  position: sticky;
-  top: 16px;
-  max-height: calc(100vh - 100px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #1e293b transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
 }
 
 .learning-main-area {

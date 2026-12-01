@@ -11,7 +11,14 @@ import { ProfilePage } from './pages/Profile/ProfilePage';
 import { SettingsPage } from './pages/Settings/SettingsPage';
 import { ProjectDetail } from './pages/Projects/ProjectDetail';
 import { useAuth } from './components/Auth/AuthContext';
-import { createProject, listProjects, type NewProject } from './services/projects';
+import {
+  createProject,
+  deleteProject,
+  listProjects,
+  updateProject,
+  type NewProject,
+  type ProjectUpdateInput,
+} from './services/projects';
 import type { NavigationPage, Project, DatasetItem } from './types';
 
 function App() {
@@ -78,6 +85,28 @@ function App() {
   const handleProjectUpdated = (updatedProject: Project) => {
     setProjects((current) => current.map((project) => project.id === updatedProject.id ? updatedProject : project));
     setCurrentProject((current) => current?.id === updatedProject.id ? updatedProject : current);
+  };
+
+  const handleUpdateProjectInfo = async (projectId: string, updates: ProjectUpdateInput) => {
+    const updated = await updateProject(session.user.id, projectId, updates);
+    handleProjectUpdated(updated);
+    return updated;
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    await deleteProject(session.user.id, projectId);
+    setProjects((current) => current.filter((p) => p.id !== projectId));
+    setCurrentProject((current) => (current?.id === projectId ? undefined : current));
+    if (activeNavId === 'project_detail' || activeNavId === 'workspace') {
+      setActiveNavId('projects');
+    }
+  };
+
+  const handleCreateAndOpenProject = async (project: NewProject): Promise<Project> => {
+    const created = await createProject(session.user.id, project);
+    setProjects((current) => [created, ...current]);
+    setCurrentProject(created);
+    return created;
   };
 
   const reloadProjects = () => {
@@ -160,6 +189,8 @@ function App() {
             onRetry={reloadProjects}
             onOpenProjectDetail={handleOpenProjectDetail}
             onAddProject={handleCreateProject}
+            onUpdateProject={handleUpdateProjectInfo}
+            onDeleteProject={handleDeleteProject}
           />
         );
       case 'datasets':
@@ -178,6 +209,8 @@ function App() {
             onNavigate={handleNavSelect} 
             onOpenWorkspace={handleOpenWorkspace} 
             onBack={() => handleNavSelect('projects')}
+            onUpdateProject={handleUpdateProjectInfo}
+            onDeleteProject={handleDeleteProject}
           />
         ) : (
           <ProjectsPage
@@ -187,6 +220,8 @@ function App() {
             onRetry={reloadProjects}
             onOpenProjectDetail={handleOpenProjectDetail}
             onAddProject={handleCreateProject}
+            onUpdateProject={handleUpdateProjectInfo}
+            onDeleteProject={handleDeleteProject}
           />
         );
       case 'profile':
@@ -218,6 +253,8 @@ function App() {
         }
         onNavigate={handleNavSelect}
         onProjectUpdated={handleProjectUpdated}
+        onCreateProject={handleCreateAndOpenProject}
+        onUpdateProject={handleUpdateProjectInfo}
       />
     );
   }

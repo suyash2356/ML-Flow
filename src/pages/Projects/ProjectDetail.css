@@ -55,3 +55,57 @@
 .btn-primary:hover {
   background: var(--color-accent-hover);
 }
+
+.project-readme {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.project-readme__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.project-readme__sub {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--color-text-tertiary);
+}
+
+.project-readme__actions {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.project-readme__editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.project-readme__textarea {
+  font-family: var(--font-family-mono);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.project-readme__editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}
+
+.project-readme__content {
+  padding: 1.25rem;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-surface-border);
+  border-radius: var(--border-radius-md);
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}

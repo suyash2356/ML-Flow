@@ -37,6 +37,7 @@ export interface Project {
   name: string;
   type: 'EDA' | 'ML' | 'DL';
   description: string;
+  readme?: string | null;
   datasetName: string;
   lastModified: string;
   status: 'In Progress' | 'Completed' | 'Draft';

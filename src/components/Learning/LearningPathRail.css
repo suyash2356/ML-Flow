@@ -2,64 +2,82 @@
   background: #161b25;
   border: 1px solid #2a2f3d;
   border-radius: 12px;
-  padding: 16px;
+  padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-  position: sticky;
-  top: 16px;
-  max-height: calc(100vh - 100px);
-  overflow-y: auto;
 }
 
 .learning-path-rail__header {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #213547;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .learning-path-rail__title {
-  font-size: 13.5px;
-  font-weight: 750;
+  font-size: 1.05rem;
+  font-weight: 700;
   color: #edf0f5;
   margin: 0;
 }
 
 .learning-path-rail__subtitle {
-  font-size: 10px;
+  font-size: 0.78rem;
   color: #e8a85c;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  display: block;
+  margin-top: 3px;
+}
+
+.learning-path-rail__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.roadmap-pill {
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(232, 168, 92, 0.12);
+  border: 1px solid rgba(232, 168, 92, 0.28);
+  color: #e8a85c;
+  font-weight: 600;
 }
 
 .learning-path-rail__stages {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 
 .learning-path-stage {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+  background: #12161f;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 16px;
 }
 
 .learning-path-stage__header {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: 12px;
 }
 
 .learning-path-stage__number {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: #172d3e;
   color: #e8a85c;
-  font-size: 10px;
+  font-size: 0.8rem;
   font-weight: 800;
   display: grid;
   place-items: center;
@@ -70,34 +88,43 @@
 .learning-path-stage__titles {
   display: flex;
   flex-direction: column;
+  flex: 1;
 }
 
 .learning-path-stage__titles strong {
-  font-size: 11.5px;
+  font-size: 0.95rem;
   color: #edf0f5;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .learning-path-stage__titles small {
-  font-size: 9.5px;
+  font-size: 0.78rem;
   color: #99a2b4;
 }
 
+.learning-path-stage__progress {
+  font-size: 0.75rem;
+  color: #99a2b4;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
 .learning-path-stage__nodes {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-left: 10px;
-  border-left: 1.5px solid #1c2e42;
-  margin-left: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+  padding-left: 14px;
+  border-left: 2px solid #1c2e42;
+  margin-left: 13px;
 }
 
 .learning-path-node {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 6px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
   background: #0d1119;
   border: 1px solid #2a2f3d;
   cursor: pointer;
@@ -116,67 +143,84 @@
   box-shadow: 0 0 10px rgba(232, 168, 92, 0.2);
 }
 
-.learning-path-node--completed .learning-path-node__status-icon {
-  background: #153c35;
-  color: #e8a85c;
-  border-color: #4a3820;
-}
-
-.learning-path-node--locked {
-  opacity: 0.5;
+.learning-path-node:disabled {
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .learning-path-node__status-icon {
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  background: #162636;
-  color: #99a2b4;
-  font-size: 9.5px;
-  font-weight: 750;
+  background: rgba(255, 255, 255, 0.06);
   display: grid;
   place-items: center;
-  border: 1px solid #2a2f3d;
+  font-size: 0.75rem;
   flex-shrink: 0;
+  color: #cbd5e1;
+}
+
+.learning-path-node--completed .learning-path-node__status-icon {
+  background: #153c35;
+  color: #34d399;
 }
 
 .learning-path-node__info {
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  gap: 5px;
   flex: 1;
+  min-width: 0;
+}
+
+.learning-path-node__top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .learning-path-node__title {
-  font-size: 11px;
+  font-size: 0.85rem;
   font-weight: 600;
   color: #edf0f5;
+}
+
+.learning-path-node__cta {
+  font-size: 0.72rem;
+  color: #e8a85c;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.learning-path-node__desc {
+  margin: 0;
+  font-size: 0.76rem;
+  color: #99a2b4;
+  line-height: 1.4;
 }
 
 .learning-path-node__meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 9px;
-  color: #99a2b4;
-}
-
-.learning-path-node__diff {
-  font-weight: 700;
+  font-size: 0.72rem;
+  color: #7c879b;
 }
 
 .learning-path-node__diff--beginner {
-  color: #7fb8db;
+  color: #34d399;
 }
 
-.learning-path-node__diff--practitioner {
-  color: #e8b34f;
+.learning-path-node__diff--intermediate {
+  color: #fbbf24;
 }
 
-.learning-path-node__diff--expert {
-  color: #c3a6f2;
+.learning-path-node__diff--advanced {
+  color: #f87171;
+}
+
+.learning-path-node__done-tag {
+  color: #34d399;
+  font-weight: 600;
 }

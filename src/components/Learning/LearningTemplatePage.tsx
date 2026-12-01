@@ -28,7 +28,7 @@ interface LearningTemplatePageProps {
   progressPercentage: number;
   stages: LearningStage[];
   cards: EncyclopediaCardData[];
-  defaultTab?: 'encyclopedia' | 'wizard' | 'arch-lab' | 'community' | 'assessment';
+  defaultTab?: 'roadmap' | 'encyclopedia' | 'wizard' | 'arch-lab' | 'community' | 'assessment';
   onOpenWorkspace?: (project: Project, options?: { readOnly?: boolean; returnTo?: NavigationPage }) => void;
 }
 
@@ -41,10 +41,10 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
   progressPercentage,
   stages,
   cards,
-  defaultTab = 'encyclopedia',
+  defaultTab = 'roadmap',
   onOpenWorkspace,
 }) => {
-  const [activeTab, setActiveTab] = useState<'encyclopedia' | 'wizard' | 'arch-lab' | 'community' | 'assessment'>(defaultTab);
+  const [activeTab, setActiveTab] = useState<'roadmap' | 'encyclopedia' | 'wizard' | 'arch-lab' | 'community' | 'assessment'>(defaultTab);
   const [selectedModuleId, setSelectedModuleId] = useState<string>('m1');
   const [selectedCard, setSelectedCard] = useState<EncyclopediaCardData | null>(null);
 
@@ -96,21 +96,17 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
         }}
       />
 
-      {/* Main Two-Column Layout */}
+      {/* Main Content Area */}
       <div className="learning-content-layout">
-        {/* Left Rail: Roadmap Tree */}
-        <aside className="learning-left-rail-wrap">
-          <LearningPathRail
-            stages={stages}
-            activeModuleId={selectedModuleId}
-            onSelectModule={handleSelectModule}
-          />
-        </aside>
-
-        {/* Center/Main Area */}
         <main className="learning-main-area">
-          {/* Section Navigation Tabs */}
+          {/* Section Navigation Tabs (6 tabs) */}
           <div className="learning-section-tabs">
+            <button
+              className={`sec-tab-btn ${activeTab === 'roadmap' ? 'active' : ''}`}
+              onClick={() => setActiveTab('roadmap')}
+            >
+              🗺️ Learning Roadmap
+            </button>
             <button
               className={`sec-tab-btn ${activeTab === 'encyclopedia' ? 'active' : ''}`}
               onClick={() => setActiveTab('encyclopedia')}
@@ -142,6 +138,16 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
               📝 Assessment & Cert
             </button>
           </div>
+
+          {/* TAB 1: LEARNING ROADMAP */}
+          {activeTab === 'roadmap' && (
+            <LearningPathRail
+              stages={stages}
+              cards={cards}
+              activeModuleId={selectedModuleId}
+              onSelectModule={handleSelectModule}
+            />
+          )}
 
           {/* TAB 1: ENCYCLOPEDIA */}
           {activeTab === 'encyclopedia' && (
