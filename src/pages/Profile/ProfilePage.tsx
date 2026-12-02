@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../components/Auth/AuthContext';
 import { Modal } from '../../components/Modal';
+import { PostCard } from '../../components/Dashboard/PostCard';
+import {
+  addPostComment,
+  loadPostComments,
+  togglePostBookmark,
+  togglePostLike,
+} from '../../services/dashboard';
 import {
   addUserSkill,
   createEducation,
   createExperience,
   deleteEducation,
   deleteExperience,
+  deleteOwnPost,
   followUser,
   getFollowCounts,
   getFollowers,
@@ -15,13 +23,17 @@ import {
   getProfileStats,
   getUserEducation,
   getUserExperience,
+  getUserPostsCount,
   getUserSkills,
   listAllSkills,
+  listSavedPosts,
+  listUserPosts,
   removeUserSkill,
   searchProfiles,
   unfollowUser,
   updateEducation,
   updateExperience,
+  updateOwnPost,
   updateOwnProfile,
   type EducationInput,
   type EducationRecord,
@@ -29,11 +41,12 @@ import {
   type ExperienceRecord,
   type FollowCounts,
   type FollowUserSummary,
+  type ProfilePostItem,
   type ProfileRecord,
   type ProfileStats,
   type SkillRecord,
 } from '../../services/profile';
-import type { NavigationPage } from '../../types';
+import type { NavigationPage, PostComment, PostItem } from '../../types';
 import './ProfilePage.css';
 
 interface ProfilePageProps {
@@ -99,6 +112,18 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
     totalModelsTrained: 0,
     topAccuracy: '—',
   });
+  const [postsCount, setPostsCount] = useState(0);
+  const [userPosts, setUserPosts] = useState<ProfilePostItem[]>([]);
+  const [savedPosts, setSavedPosts] = useState<ProfilePostItem[]>([]);
+  const [postsTab, setPostsTab] = useState<'my_posts' | 'saved_posts'>('my_posts');
+  const [activeView, setActiveView] = useState<'profile' | 'posts'>('profile');
+  const [postsSearch, setPostsSearch] = useState('');
+  const [commentsByPost, setCommentsByPost] = useState<Record<string, PostComment[]>>({});
+  const [loadedComments, setLoadedComments] = useState<Record<string, boolean>>({});
+  const [loadingComments, setLoadingComments] = useState<Record<string, boolean>>({});
+  const [pendingPostIds, setPendingPostIds] = useState<Record<string, boolean>>({});
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editingPostContent, setEditingPostContent] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -173,6 +198,9 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
           countsData,
           statsData,
           availableSkills,
+          pCount,
+          pList,
+          sList,
         ] = await Promise.all([
           getProfileById(viewingUserId),
           getUserSkills(viewingUserId),
@@ -181,6 +209,9 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
           getFollowCounts(viewingUserId, currentUserId),
           getProfileStats(viewingUserId, viewingUserId === currentUserId),
           viewingUserId === currentUserId ? listAllSkills() : Promise.resolve([]),
+          getUserPostsCount(viewingUserId),
+          listUserPosts(viewingUserId),
+          viewingUserId === currentUserId ? listSavedPosts(viewingUserId) : Promise.resolve([]),
         ]);
 
         if (cancelled) return;
@@ -191,6 +222,12 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
         setFollowCounts(countsData);
         setStats(statsData);
         setAllSkills(availableSkills);
+        setPostsCount(pCount);
+        setUserPosts(pList);
+        setSavedPosts(sList);
+        if (viewingUserId !== currentUserId) {
+          setPostsTab('my_posts');
+        }
       } catch (err) {
         if (!cancelled) {
           setError(getErrorMessage(err, 'Failed to load profile.'));
@@ -459,11 +496,232 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
     void handleSearchPeople('');
   };
 
+  const handleSavePostEdit = async (postId: string) => {
+    if (!isOwnProfile || !currentUserId || !editingPostContent.trim()) return;
+    try {
+      const updated = await updateOwnPost(postId, currentUserId, editingPostContent.trim());
+      setUserPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, content: updated } : p)));
+      setEditingPostId(null);
+      setEditingPostContent('');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to update post.'));
+    }
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    if (!isOwnProfile || !currentUserId) return;
+    try {
+      await deleteOwnPost(postId, currentUserId);
+      setUserPosts((prev) => prev.filter((p) => p.id !== postId));
+      setPostsCount((c) => Math.max(0, c - 1));
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to delete post.'));
+    }
+  };
+
+
+  const toPostItem = (p: ProfilePostItem): PostItem => ({
+    id: p.id,
+    authorId: p.author_id,
+    authorName:
+      p.author_name ||
+      (p.author_id === profile?.id
+        ? profile.display_name || profile.username
+        : p.author_username || 'Member'),
+    authorHandle: `@${p.author_username ||
+      (p.author_id === profile?.id ? profile.username : 'member')
+      }`,
+    authorAvatar: getInitials(
+      p.author_name || (p.author_id === profile?.id ? profile.display_name : 'U'),
+      p.author_username || (p.author_id === profile?.id ? profile.username : 'U'),
+    ),
+    authorRole: p.author_id === profile?.id ? profile.headline || 'ML Practitioner' : 'ML Practitioner',
+    authorCountry: '',
+    timestamp: formatJoinedDate(p.created_at),
+    mode: (p.post_type === 'resource' || p.post_type === 'question' || p.post_type === 'project'
+      ? p.post_type
+      : 'thought') as PostItem['mode'],
+    textContent: p.content || '',
+    tags: [],
+    likesCount: 0,
+    commentsCount: 0,
+    liked: false,
+    saved: postsTab === 'saved_posts',
+  });
+
+  const handleLoadPostComments = async (postId: string) => {
+    setLoadingComments((prev) => ({ ...prev, [postId]: true }));
+    try {
+      const list = await loadPostComments(postId);
+      setCommentsByPost((prev) => ({ ...prev, [postId]: list }));
+      setLoadedComments((prev) => ({ ...prev, [postId]: true }));
+    } finally {
+      setLoadingComments((prev) => ({ ...prev, [postId]: false }));
+    }
+  };
+
+  const handleAddPostComment = async (postId: string, content: string) => {
+    if (!currentUserId) return;
+    await addPostComment(currentUserId, postId, content);
+    await handleLoadPostComments(postId);
+  };
+
+  const handleTogglePostLike = async (postId: string) => {
+    if (!currentUserId) return;
+    setPendingPostIds((prev) => ({ ...prev, [postId]: true }));
+    try {
+      await togglePostLike(currentUserId, postId, false);
+    } finally {
+      setPendingPostIds((prev) => ({ ...prev, [postId]: false }));
+    }
+  };
+
+  const handleTogglePostSave = async (postId: string, currentlySaved: boolean) => {
+    if (!currentUserId) return;
+    setPendingPostIds((prev) => ({ ...prev, [postId]: true }));
+    try {
+      await togglePostBookmark(currentUserId, postId, currentlySaved);
+      if (currentlySaved) {
+        setSavedPosts((prev) => prev.filter((p) => p.id !== postId));
+      }
+    } finally {
+      setPendingPostIds((prev) => ({ ...prev, [postId]: false }));
+    }
+  };
+
   const availableSkillsToAdd = allSkills.filter(
     (s) => !skills.some((userSkill) => userSkill.id === s.id),
   );
 
   if (loading) {
+    if (activeView === 'posts') {
+      const activeList = postsTab === 'saved_posts' && isOwnProfile ? savedPosts : userPosts;
+      const q = postsSearch.trim().toLowerCase();
+      const filtered = q
+        ? activeList.filter(
+          (p) =>
+            (p.content || '').toLowerCase().includes(q) ||
+            p.post_type.toLowerCase().includes(q) ||
+            (p.author_name || '').toLowerCase().includes(q),
+        )
+        : activeList;
+
+      return (
+        <div className="profile-page">
+          <div className="profile-top-actions" style={{ justifyContent: 'space-between' }}>
+            <button
+              type="button"
+              className="profile-secondary-btn"
+              onClick={() => {
+                setActiveView('profile');
+                setEditingPostId(null);
+              }}
+            >
+              ← Back to Profile
+            </button>
+            <input
+              type="text"
+              className="profile-input profile-posts-search"
+              placeholder="Search posts..."
+              value={postsSearch}
+              onChange={(e) => setPostsSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="profile-posts-tabs">
+            <div className="profile-posts-tab-buttons">
+              <button
+                type="button"
+                className={`profile-tab-btn ${postsTab === 'my_posts' ? 'active' : ''}`}
+                onClick={() => setPostsTab('my_posts')}
+              >
+                {isOwnProfile ? `My Posts (${userPosts.length})` : `Posts (${userPosts.length})`}
+              </button>
+              {isOwnProfile && (
+                <button
+                  type="button"
+                  className={`profile-tab-btn ${postsTab === 'saved_posts' ? 'active' : ''}`}
+                  onClick={() => setPostsTab('saved_posts')}
+                >
+                  Saved Posts ({savedPosts.length})
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filtered.length === 0 ? (
+            <div className="profile-section">
+              <p className="profile-empty-text">
+                {postsTab === 'saved_posts' ? 'No saved posts yet.' : 'No posts published yet.'}
+              </p>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {filtered.map((post) => (
+                <div key={post.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {isOwnProfile && postsTab === 'my_posts' && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                      <button
+                        type="button"
+                        className="profile-icon-btn"
+                        onClick={() => {
+                          setEditingPostId(post.id);
+                          setEditingPostContent(post.content || '');
+                        }}
+                      >
+                        ✎ Edit Post
+                      </button>
+                    </div>
+                  )}
+
+                  {editingPostId === post.id ? (
+                    <div className="profile-section" style={{ gap: '0.65rem' }}>
+                      <textarea
+                        className="profile-input profile-textarea"
+                        rows={4}
+                        value={editingPostContent}
+                        onChange={(e) => setEditingPostContent(e.target.value)}
+                      />
+                      <div className="profile-post-card__actions">
+                        <button
+                          type="button"
+                          className="profile-secondary-btn"
+                          onClick={() => setEditingPostId(null)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="profile-primary-btn"
+                          onClick={() => void handleSavePostEdit(post.id)}
+                        >
+                          Save Changes
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <PostCard
+                      post={toPostItem(post)}
+                      comments={commentsByPost[post.id] ?? []}
+                      commentsLoaded={Boolean(loadedComments[post.id])}
+                      commentsLoading={Boolean(loadingComments[post.id])}
+                      isPending={Boolean(pendingPostIds[post.id])}
+                      isOwnPost={post.author_id === currentUserId}
+                      onToggleLike={() => handleTogglePostLike(post.id)}
+                      onToggleSave={() => handleTogglePostSave(post.id, postsTab === 'saved_posts')}
+                      onLoadComments={() => handleLoadPostComments(post.id)}
+                      onAddComment={(content) => handleAddPostComment(post.id, content)}
+                      onDelete={() => handleDeletePost(post.id)}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     return (
       <div className="profile-page">
         <div className="profile-section">
@@ -474,6 +732,134 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
   }
 
   if (!profile) {
+    if (activeView === 'posts') {
+      const activeList = postsTab === 'saved_posts' && isOwnProfile ? savedPosts : userPosts;
+      const q = postsSearch.trim().toLowerCase();
+      const filtered = q
+        ? activeList.filter(
+          (p) =>
+            (p.content || '').toLowerCase().includes(q) ||
+            p.post_type.toLowerCase().includes(q) ||
+            (p.author_name || '').toLowerCase().includes(q),
+        )
+        : activeList;
+
+      return (
+        <div className="profile-page">
+          <div className="profile-top-actions" style={{ justifyContent: 'space-between' }}>
+            <button
+              type="button"
+              className="profile-secondary-btn"
+              onClick={() => {
+                setActiveView('profile');
+                setEditingPostId(null);
+              }}
+            >
+              ← Back to Profile
+            </button>
+            <input
+              type="text"
+              className="profile-input profile-posts-search"
+              placeholder="Search posts..."
+              value={postsSearch}
+              onChange={(e) => setPostsSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="profile-posts-tabs">
+            <div className="profile-posts-tab-buttons">
+              <button
+                type="button"
+                className={`profile-tab-btn ${postsTab === 'my_posts' ? 'active' : ''}`}
+                onClick={() => setPostsTab('my_posts')}
+              >
+                {isOwnProfile ? `My Posts (${userPosts.length})` : `Posts (${userPosts.length})`}
+              </button>
+              {isOwnProfile && (
+                <button
+                  type="button"
+                  className={`profile-tab-btn ${postsTab === 'saved_posts' ? 'active' : ''}`}
+                  onClick={() => setPostsTab('saved_posts')}
+                >
+                  Saved Posts ({savedPosts.length})
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filtered.length === 0 ? (
+            <div className="profile-section">
+              <p className="profile-empty-text">
+                {postsTab === 'saved_posts' ? 'No saved posts yet.' : 'No posts published yet.'}
+              </p>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {filtered.map((post) => (
+                <div key={post.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {isOwnProfile && postsTab === 'my_posts' && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                      <button
+                        type="button"
+                        className="profile-icon-btn"
+                        onClick={() => {
+                          setEditingPostId(post.id);
+                          setEditingPostContent(post.content || '');
+                        }}
+                      >
+                        ✎ Edit Post
+                      </button>
+                    </div>
+                  )}
+
+                  {editingPostId === post.id ? (
+                    <div className="profile-section" style={{ gap: '0.65rem' }}>
+                      <textarea
+                        className="profile-input profile-textarea"
+                        rows={4}
+                        value={editingPostContent}
+                        onChange={(e) => setEditingPostContent(e.target.value)}
+                      />
+                      <div className="profile-post-card__actions">
+                        <button
+                          type="button"
+                          className="profile-secondary-btn"
+                          onClick={() => setEditingPostId(null)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="profile-primary-btn"
+                          onClick={() => void handleSavePostEdit(post.id)}
+                        >
+                          Save Changes
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <PostCard
+                      post={toPostItem(post)}
+                      comments={commentsByPost[post.id] ?? []}
+                      commentsLoaded={Boolean(loadedComments[post.id])}
+                      commentsLoading={Boolean(loadingComments[post.id])}
+                      isPending={Boolean(pendingPostIds[post.id])}
+                      isOwnPost={post.author_id === currentUserId}
+                      onToggleLike={() => handleTogglePostLike(post.id)}
+                      onToggleSave={() => handleTogglePostSave(post.id, postsTab === 'saved_posts')}
+                      onLoadComments={() => handleLoadPostComments(post.id)}
+                      onAddComment={(content) => handleAddPostComment(post.id, content)}
+                      onDelete={() => handleDeletePost(post.id)}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     return (
       <div className="profile-page">
         <div className="profile-section">
@@ -493,6 +879,134 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
     );
   }
 
+  if (activeView === 'posts') {
+    const activeList = postsTab === 'saved_posts' && isOwnProfile ? savedPosts : userPosts;
+    const q = postsSearch.trim().toLowerCase();
+    const filtered = q
+      ? activeList.filter(
+        (p) =>
+          (p.content || '').toLowerCase().includes(q) ||
+          p.post_type.toLowerCase().includes(q) ||
+          (p.author_name || '').toLowerCase().includes(q),
+      )
+      : activeList;
+
+    return (
+      <div className="profile-page">
+        <div className="profile-top-actions" style={{ justifyContent: 'space-between' }}>
+          <button
+            type="button"
+            className="profile-secondary-btn"
+            onClick={() => {
+              setActiveView('profile');
+              setEditingPostId(null);
+            }}
+          >
+            ← Back to Profile
+          </button>
+          <input
+            type="text"
+            className="profile-input profile-posts-search"
+            placeholder="Search posts..."
+            value={postsSearch}
+            onChange={(e) => setPostsSearch(e.target.value)}
+          />
+        </div>
+
+        <div className="profile-posts-tabs">
+          <div className="profile-posts-tab-buttons">
+            <button
+              type="button"
+              className={`profile-tab-btn ${postsTab === 'my_posts' ? 'active' : ''}`}
+              onClick={() => setPostsTab('my_posts')}
+            >
+              {isOwnProfile ? `My Posts (${userPosts.length})` : `Posts (${userPosts.length})`}
+            </button>
+            {isOwnProfile && (
+              <button
+                type="button"
+                className={`profile-tab-btn ${postsTab === 'saved_posts' ? 'active' : ''}`}
+                onClick={() => setPostsTab('saved_posts')}
+              >
+                Saved Posts ({savedPosts.length})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {filtered.length === 0 ? (
+          <div className="profile-section">
+            <p className="profile-empty-text">
+              {postsTab === 'saved_posts' ? 'No saved posts yet.' : 'No posts published yet.'}
+            </p>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {filtered.map((post) => (
+              <div key={post.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {isOwnProfile && postsTab === 'my_posts' && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      className="profile-icon-btn"
+                      onClick={() => {
+                        setEditingPostId(post.id);
+                        setEditingPostContent(post.content || '');
+                      }}
+                    >
+                      ✎ Edit Post
+                    </button>
+                  </div>
+                )}
+
+                {editingPostId === post.id ? (
+                  <div className="profile-section" style={{ gap: '0.65rem' }}>
+                    <textarea
+                      className="profile-input profile-textarea"
+                      rows={4}
+                      value={editingPostContent}
+                      onChange={(e) => setEditingPostContent(e.target.value)}
+                    />
+                    <div className="profile-post-card__actions">
+                      <button
+                        type="button"
+                        className="profile-secondary-btn"
+                        onClick={() => setEditingPostId(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="profile-primary-btn"
+                        onClick={() => void handleSavePostEdit(post.id)}
+                      >
+                        Save Changes
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <PostCard
+                    post={toPostItem(post)}
+                    comments={commentsByPost[post.id] ?? []}
+                    commentsLoaded={Boolean(loadedComments[post.id])}
+                    commentsLoading={Boolean(loadingComments[post.id])}
+                    isPending={Boolean(pendingPostIds[post.id])}
+                    isOwnPost={post.author_id === currentUserId}
+                    onToggleLike={() => handleTogglePostLike(post.id)}
+                    onToggleSave={() => handleTogglePostSave(post.id, postsTab === 'saved_posts')}
+                    onLoadComments={() => handleLoadPostComments(post.id)}
+                    onAddComment={(content) => handleAddPostComment(post.id, content)}
+                    onDelete={() => handleDeletePost(post.id)}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="profile-page">
       {error && (
@@ -502,7 +1016,7 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
         </div>
       )}
 
-      {/* Top Navigation Bar for Profile Switching */}
+      {/* Top Navigation Bar for Profile Switching & Posts */}
       <div className="profile-top-actions">
         {!isOwnProfile && currentUserId && (
           <button
@@ -510,6 +1024,28 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
             onClick={() => setViewingUserId(currentUserId)}
           >
             ← Back to My Profile
+          </button>
+        )}
+        <button
+          className="profile-secondary-btn"
+          onClick={() => {
+            setPostsTab('my_posts');
+            setPostsSearch('');
+            setActiveView('posts');
+          }}
+        >
+          📝 {isOwnProfile ? `My Posts (${userPosts.length})` : `Posts (${userPosts.length})`}
+        </button>
+        {isOwnProfile && (
+          <button
+            className="profile-secondary-btn"
+            onClick={() => {
+              setPostsTab('saved_posts');
+              setPostsSearch('');
+              setActiveView('posts');
+            }}
+          >
+            🔖 Saved Posts ({savedPosts.length})
           </button>
         )}
         <button className="profile-secondary-btn" onClick={openDiscoverModal}>
@@ -607,6 +1143,10 @@ export function ProfilePage({ initialUserId }: ProfilePageProps) {
         <div className="stat-card">
           <span className="stat-card__val">{stats.topAccuracy}</span>
           <span className="stat-card__lbl">Top Accuracy Record</span>
+        </div>
+        <div className="stat-card">
+          <span className="stat-card__val">{postsCount}</span>
+          <span className="stat-card__lbl">Posts</span>
         </div>
       </div>
 

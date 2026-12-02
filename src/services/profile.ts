@@ -457,3 +457,121 @@ export async function getProfileStats(
     topAccuracy: bestAcc > 0 ? `${(bestAcc <= 1 ? bestAcc * 100 : bestAcc).toFixed(1)}%` : '—',
   };
 }
+
+export interface ProfilePostItem {
+  id: string;
+  author_id: string;
+  post_type: string;
+  content: string | null;
+  visibility: string;
+  created_at: string;
+  author_name?: string;
+  author_username?: string;
+}
+
+export async function getUserPostsCount(userId: string): Promise<number> {
+  const client = requireSupabase();
+  const { count, error } = await client
+    .from('posts')
+    .select('id', { count: 'exact', head: true })
+    .eq('author_id', userId)
+    .is('deleted_at', null);
+
+  if (error) throw error;
+  return count ?? 0;
+}
+
+export async function listUserPosts(userId: string): Promise<ProfilePostItem[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('posts')
+    .select('id, author_id, post_type, content, visibility, created_at')
+    .eq('author_id', userId)
+    .is('deleted_at', null)
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as ProfilePostItem[];
+}
+
+export async function listSavedPosts(userId: string): Promise<ProfilePostItem[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('bookmarks')
+    .select(
+      'post_id, created_at, posts(id, author_id, post_type, content, visibility, created_at, deleted_at, profiles!author_id(display_name, username))',
+    )
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+
+  type BookmarkRow = {
+    post_id: string;
+    posts:
+      | (ProfilePostItem & {
+          deleted_at: string | null;
+          profiles?: { display_name?: string; username?: string } | Array<{ display_name?: string; username?: string }> | null;
+        })
+      | null;
+  };
+
+  const rows = (data ?? []) as unknown as BookmarkRow[];
+  const result: ProfilePostItem[] = [];
+  for (const row of rows) {
+    const p = row.posts;
+    if (!p || p.deleted_at) continue;
+    const author = Array.isArray(p.profiles) ? p.profiles[0] : p.profiles;
+    result.push({
+      id: p.id,
+      author_id: p.author_id,
+      post_type: p.post_type,
+      content: p.content,
+      visibility: p.visibility,
+      created_at: p.created_at,
+      author_name: author?.display_name,
+      author_username: author?.username,
+    });
+  }
+  return result;
+}
+
+export async function updateOwnPost(
+  postId: string,
+  authorId: string,
+  content: string,
+): Promise<string> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('posts')
+    .update({ content, updated_at: new Date().toISOString() })
+    .eq('id', postId)
+    .eq('author_id', authorId)
+    .select('content')
+    .single();
+
+  if (error) throw error;
+  return (data as { content: string }).content;
+}
+
+export async function deleteOwnPost(postId: string, authorId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('posts')
+    .delete()
+    .eq('id', postId)
+    .eq('author_id', authorId);
+
+  if (error) throw error;
+}
+
+export async function unsavePost(userId: string, postId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('bookmarks')
+    .delete()
+    .eq('user_id', userId)
+    .eq('post_id', postId);
+
+  if (error) throw error;
+}
