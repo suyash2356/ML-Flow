@@ -106,6 +106,8 @@ function App() {
     const created = await createProject(session.user.id, project);
     setProjects((current) => [created, ...current]);
     setCurrentProject(created);
+    setWorkspaceReadOnly(false);
+    setWorkspaceReturnPage(undefined);
     return created;
   };
 

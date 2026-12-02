@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { FeedFilter, PostComment, PostItem, Project } from '../../types';
+import type { FeedFilter, NavigationPage, PostComment, PostItem, Project } from '../../types';
 import type { DashboardPostDraft } from '../../types/dashboard';
 import { useAuth } from '../../components/Auth/AuthContext';
 import { FeedFilterTabs } from '../../components/Dashboard/FeedFilterTabs';
@@ -24,7 +24,7 @@ import './DashboardPage.css';
 
 interface DashboardPageProps {
   projects: Project[];
-  onOpenWorkspace: (project: Project) => void;
+  onOpenWorkspace: (project: Project, options?: { readOnly?: boolean; returnTo?: NavigationPage }) => void;
 }
 
 export function DashboardPage({ projects, onOpenWorkspace }: DashboardPageProps) {
@@ -81,7 +81,7 @@ export function DashboardPage({ projects, onOpenWorkspace }: DashboardPageProps)
 
   const handleForkProject = async (showcaseId: string) => {
     const project = await forkShowcase(userId, showcaseId);
-    onOpenWorkspace(project);
+    onOpenWorkspace(project, { readOnly: true, returnTo: 'dashboard' });
   };
 
   const handleToggleLike = (post: PostItem) => runPostAction(post.id, async () => {

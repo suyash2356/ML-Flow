@@ -6,6 +6,7 @@ interface Props {
   node?: CanvasNodeData;
   allNodes?: CanvasNodeData[];
   isTargeting?: boolean;
+  readOnly?: boolean;
   onClose: () => void;
   onRun: () => void;
   onDelete: () => void;
@@ -19,6 +20,7 @@ export function NodeInspector({
   node,
   allNodes = [],
   isTargeting = false,
+  readOnly = false,
   onClose,
   onRun,
   onDelete,
@@ -55,6 +57,7 @@ export function NodeInspector({
       </header>
 
       <div className="node-inspector__body">
+        <fieldset disabled={readOnly} style={{ border: 'none', padding: 0, margin: 0 }}>
         <section className="node-inspector__section">
           <h4>Configuration</h4>
           {dataset ? (
@@ -164,23 +167,30 @@ export function NodeInspector({
             </div>
           )}
 
-          {onStartTargetConnect && (
-            <button
-              type="button"
-              className={`node-inspector__connect-btn ${
-                isTargeting ? 'node-inspector__connect-btn--active' : ''
-              }`}
-              onClick={onStartTargetConnect}
-            >
-              {isTargeting ? '🎯 Click target node on canvas...' : '🎯 Pick Target on Canvas'}
-            </button>
+          {!readOnly && (
+            <>
+              {onStartTargetConnect && (
+                <button
+                  type="button"
+                  className={`node-inspector__connect-btn ${
+                    isTargeting ? 'node-inspector__connect-btn--active' : ''
+                  }`}
+                  onClick={onStartTargetConnect}
+                >
+                  {isTargeting ? '🎯 Click target node on canvas...' : '🎯 Pick Target on Canvas'}
+                </button>
+              )}
+            </>
           )}
         </section>
+        </fieldset>
 
-        <div className="node-inspector__secondary-actions">
-          <button onClick={onDisconnect}>✂ Disconnect links</button>
-          <button onClick={onDelete}>🗑 Remove node</button>
-        </div>
+        {!readOnly && (
+          <div className="node-inspector__secondary-actions">
+            <button onClick={onDisconnect}>✂ Disconnect links</button>
+            <button onClick={onDelete}>🗑 Remove node</button>
+          </div>
+        )}
       </div>
     </aside>
   );

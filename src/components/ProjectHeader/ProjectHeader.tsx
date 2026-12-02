@@ -6,6 +6,9 @@ import './ProjectHeader.css';
 interface Props {
   project?: Project;
   name: string;
+  readOnly?: boolean;
+  onCopyProject?: () => void;
+  isCopying?: boolean;
   onNameChange: (name: string) => void;
   onRunNode: () => void;
   onRunFlow: () => void;
@@ -19,6 +22,9 @@ interface Props {
 export function ProjectHeader({
   project,
   name,
+  readOnly = false,
+  onCopyProject,
+  isCopying = false,
   onNameChange,
   onRunNode,
   onRunFlow,
@@ -51,7 +57,7 @@ export function ProjectHeader({
           Pipeline Builder Workspace
         </button>
         <i>/</i>
-        {editing ? (
+        {editing && !readOnly ? (
           <input
             autoFocus
             value={name}
@@ -68,9 +74,9 @@ export function ProjectHeader({
           <button
             type="button"
             className="project-header__name"
-            onDoubleClick={() => setEditing(true)}
-            onClick={() => setEditing(true)}
-            title="Click to rename project"
+            onDoubleClick={() => { if (!readOnly) setEditing(true); }}
+            onClick={() => { if (!readOnly) setEditing(true); }}
+            title={readOnly ? name : 'Click to rename project'}
           >
             {name}
           </button>
@@ -85,16 +91,31 @@ export function ProjectHeader({
       </div>
 
       <div className="project-header__right">
-        <span className={`project-header__save-status project-header__save-status--${saveStatus}`} role="status">
-          {saveStatus === 'saved' ? 'Saved' : saveStatus === 'saving' ? 'Saving...' : 'Save failed'}
-        </span>
+        {!readOnly && (
+          <span className={`project-header__save-status project-header__save-status--${saveStatus}`} role="status">
+            {saveStatus === 'saved' ? 'Saved' : saveStatus === 'saving' ? 'Saving...' : 'Save failed'}
+          </span>
+        )}
         <button className="project-btn" disabled={!canRunNode} onClick={onRunNode}>
           Run current node
         </button>
         <button className="project-btn project-btn--primary" onClick={onRunFlow}>
           Run complete flow
         </button>
-        <ProjectMenu onAction={onAction} />
+        {readOnly ? (
+          onCopyProject && (
+            <button
+              className="project-btn"
+              disabled={isCopying}
+              onClick={onCopyProject}
+              title="Save a copy of this pipeline to your projects"
+            >
+              {isCopying ? 'Copying...' : '📋 Copy Project'}
+            </button>
+          )
+        ) : (
+          <ProjectMenu onAction={onAction} />
+        )}
       </div>
     </header>
   );

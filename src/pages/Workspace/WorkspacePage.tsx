@@ -84,6 +84,7 @@ export function WorkspacePage({
   });
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [modalBusy, setModalBusy] = useState(false);
+  const [isCopying, setIsCopying] = useState(false);
 
   useEffect(() => {
     if (!project?.id || workflowLoadedProjectId === project.id) return;
@@ -439,6 +440,26 @@ export function WorkspacePage({
     reader.readAsText(file);
   };
 
+  const handleCopyProject = async () => {
+    if (!onCreateProject || isCopying) return;
+    setIsCopying(true);
+    try {
+      const copied = await onCreateProject({
+        name: `${name || project?.name || 'Pipeline'} (Copy)`,
+        description: project?.description || `Copied from ${name}`,
+        type: mode,
+      });
+      await saveProjectWorkflow(copied.id, session.user.id, { nodes, connections });
+      setWorkflowLoadedProjectId(copied.id);
+      setName(copied.name);
+      setLogs((l) => [...l, `> Copied project "${copied.name}" to your workspace.`]);
+    } catch (err) {
+      setWorkflowError(err instanceof Error ? err.message : 'Unable to copy project.');
+    } finally {
+      setIsCopying(false);
+    }
+  };
+
   const handleSaveAsSubmit = async () => {
     if (!onCreateProject || !saveAsName.trim() || modalBusy) return;
     setModalBusy(true);
@@ -502,6 +523,9 @@ export function WorkspacePage({
       <ProjectHeader
         project={project}
         name={name}
+        readOnly={readOnly}
+        onCopyProject={() => void handleCopyProject()}
+        isCopying={isCopying}
         onNameChange={setName}
         onRunNode={() => execute(false)}
         onRunFlow={() => execute(true)}
@@ -574,16 +598,20 @@ export function WorkspacePage({
           <NodeInspector
             node={selected}
             allNodes={nodes}
+            readOnly={readOnly}
             isTargeting={selected ? connectingSourceId === selected.id : false}
             onClose={() => setSelectedId(undefined)}
             onRun={() => execute(false)}
             onDelete={() => selected && removeNode(selected.id)}
             onDisconnect={() => selected && disconnectNode(selected.id)}
-            onConnectNearest={() => selected && connectNearest(selected.id, 2)}
-            onConnectTarget={(targetId) => selected && connect(selected.id, targetId)}
-            onStartTargetConnect={() =>
-              selected &&
-              setConnectingSourceId((prev) => (prev === selected.id ? undefined : selected.id))
+            onConnectNearest={readOnly ? undefined : () => selected && connectNearest(selected.id, 2)}
+            onConnectTarget={readOnly ? undefined : (targetId) => selected && connect(selected.id, targetId)}
+            onStartTargetConnect={
+              readOnly
+                ? undefined
+                : () =>
+                    selected &&
+                    setConnectingSourceId((prev) => (prev === selected.id ? undefined : selected.id))
             }
           />
           <ZoomControls zoom={zoom} onChange={setZoom} onFit={() => setZoom(0.85)} />
