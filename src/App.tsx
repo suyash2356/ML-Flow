@@ -198,6 +198,7 @@ function App() {
       case 'datasets':
         return (
           <DatasetsPage
+            projects={projects}
             onStartProjectFromDataset={handleStartProjectFromDataset}
             onNavigate={handleNavSelect}
           />

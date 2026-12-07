@@ -5,6 +5,8 @@ import './NodeInspector.css';
 interface Props {
   node?: CanvasNodeData;
   allNodes?: CanvasNodeData[];
+  availableDatasets?: Array<{ id: string; name: string; file_format: string; localAvailable?: boolean }>;
+  onSelectNodeDataset?: (nodeId: string, datasetId: string) => void;
   isTargeting?: boolean;
   readOnly?: boolean;
   onClose: () => void;
@@ -19,6 +21,8 @@ interface Props {
 export function NodeInspector({
   node,
   allNodes = [],
+  availableDatasets = [],
+  onSelectNodeDataset,
   isTargeting = false,
   readOnly = false,
   onClose,
@@ -63,9 +67,17 @@ export function NodeInspector({
           {dataset ? (
             <>
               <Field label="Dataset source">
-                <select>
-                  <option>{node.subtitle}</option>
-                  <option>Upload a dataset…</option>
+                <select
+                  value={String(node.config?.datasetId || '')}
+                  onChange={(e) => onSelectNodeDataset?.(node.id, e.target.value)}
+                >
+                  <option value="">{node.subtitle || 'Select a dataset...'}</option>
+                  {availableDatasets.map((ds) => (
+                    <option key={ds.id} value={ds.id}>
+                      {ds.name} ({ds.file_format.toUpperCase()}
+                      {ds.localAvailable === false ? ' — Missing Local' : ''})
+                    </option>
+                  ))}
                 </select>
               </Field>
               <Field label="Dataset type">

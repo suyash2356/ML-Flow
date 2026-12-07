@@ -9,6 +9,11 @@ import { Modal } from '../../components/Modal';
 import { useAuth } from '../../components/Auth/AuthContext';
 import { INITIAL_TRAINING_RUNS } from '../../config/constants';
 import { loadProjectWorkflow, saveProjectWorkflow } from '../../services/workflows';
+import {
+  attachDatasetToProject,
+  listUserDatasets,
+  type DatasetRecord,
+} from '../../services/datasets';
 import { MOCK_STARTER_NODES } from '../../config/mockData';
 import type { CanvasConnection, CanvasNodeData, NavigationPage, Project, TrainingRun } from '../../types';
 import { updateProjectName, type NewProject, type ProjectUpdateInput } from '../../services/projects';
@@ -85,6 +90,41 @@ export function WorkspacePage({
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [modalBusy, setModalBusy] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
+  const [availableDatasets, setAvailableDatasets] = useState<DatasetRecord[]>([]);
+
+  useEffect(() => {
+    if (readOnly || !session?.user.id) return;
+    let active = true;
+    void listUserDatasets(session.user.id)
+      .then((list) => {
+        if (active) setAvailableDatasets(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [readOnly, session?.user.id]);
+
+  const handleSelectNodeDataset = (nodeId: string, datasetId: string) => {
+    if (readOnly) return;
+    const ds = availableDatasets.find((d) => d.id === datasetId);
+    if (!ds) return;
+    setNodes((list) =>
+      list.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              subtitle: ds.name,
+              config: { ...(n.config ?? {}), datasetId: ds.id },
+            }
+          : n,
+      ),
+    );
+    if (project?.id && session?.user.id) {
+      void attachDatasetToProject(project.id, ds.id, session.user.id).catch(() => {});
+    }
+    setLogs((l) => [...l, `> Attached dataset "${ds.name}" to node.`]);
+  };
 
   useEffect(() => {
     if (!project?.id || workflowLoadedProjectId === project.id) return;
@@ -598,6 +638,8 @@ export function WorkspacePage({
           <NodeInspector
             node={selected}
             allNodes={nodes}
+            availableDatasets={availableDatasets}
+            onSelectNodeDataset={handleSelectNodeDataset}
             readOnly={readOnly}
             isTargeting={selected ? connectingSourceId === selected.id : false}
             onClose={() => setSelectedId(undefined)}
