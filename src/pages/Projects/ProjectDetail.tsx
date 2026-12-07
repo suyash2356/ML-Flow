@@ -1,9 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { NavigationPage, Project } from '../../types';
 import { PageHeader } from '../../components/PageHeader';
 import { StatCard } from '../../components/StatCard';
 import { EmptyState } from '../../components/StateComponents';
 import { Modal } from '../../components/Modal';
+import { useAuth } from '../../components/Auth/AuthContext';
+import { formatBytes, parseDatasetFile, type ParsedDatasetResult } from '../../services/datasetParser';
+import {
+  attachDatasetToProject,
+  listProjectDatasets,
+  listUserDatasets,
+  removeDatasetFromProject,
+  type DatasetRecord,
+} from '../../services/datasets';
+import { browserDatasetStorage } from '../../services/datasetStorage';
 import type { ProjectUpdateInput } from '../../services/projects';
 import './ProjectDetail.css';
 
@@ -50,6 +60,94 @@ export function ProjectDetail({
   const [readmeDraft, setReadmeDraft] = useState(project.readme || '');
   const [readmeError, setReadmeError] = useState('');
   const [readmeSaving, setReadmeSaving] = useState(false);
+
+  // Datasets tab state
+  const { session } = useAuth();
+  const userId = session?.user.id ?? '';
+  const [projectDatasets, setProjectDatasets] = useState<DatasetRecord[]>([]);
+  const [allDatasets, setAllDatasets] = useState<DatasetRecord[]>([]);
+  const [datasetsLoading, setDatasetsLoading] = useState(false);
+  const [selectedAttachId, setSelectedAttachId] = useState('');
+  const [datasetError, setDatasetError] = useState('');
+  const [previewDs, setPreviewDs] = useState<DatasetRecord | null>(null);
+  const [previewParsed, setPreviewParsed] = useState<ParsedDatasetResult | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+
+  useEffect(() => {
+    if (!userId || !project.id) return;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      setDatasetsLoading(true);
+      try {
+        const [projDs, userDs] = await Promise.all([
+          listProjectDatasets(project.id, userId),
+          listUserDatasets(userId),
+        ]);
+        if (!active) return;
+        setProjectDatasets(projDs);
+        setAllDatasets(userDs);
+      } catch (err) {
+        if (active) {
+          setDatasetError(err instanceof Error ? err.message : 'Unable to load project datasets.');
+        }
+      } finally {
+        if (active) setDatasetsLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [project.id, userId]);
+
+  const handleAttachDataset = async () => {
+    if (!selectedAttachId || !userId) return;
+    setDatasetError('');
+    try {
+      await attachDatasetToProject(project.id, selectedAttachId, userId);
+      const added = allDatasets.find((d) => d.id === selectedAttachId);
+      if (added && !projectDatasets.some((d) => d.id === added.id)) {
+        setProjectDatasets((prev) => [added, ...prev]);
+      }
+      setSelectedAttachId('');
+    } catch (err) {
+      setDatasetError(err instanceof Error ? err.message : 'Unable to attach dataset.');
+    }
+  };
+
+  const handleDetachDataset = async (datasetId: string) => {
+    if (!userId) return;
+    setDatasetError('');
+    try {
+      await removeDatasetFromProject(project.id, datasetId, userId);
+      setProjectDatasets((prev) => prev.filter((d) => d.id !== datasetId));
+    } catch (err) {
+      setDatasetError(err instanceof Error ? err.message : 'Unable to detach dataset.');
+    }
+  };
+
+  const handlePreviewDataset = async (ds: DatasetRecord) => {
+    setPreviewDs(ds);
+    setPreviewParsed(null);
+    setPreviewError('');
+    setPreviewLoading(true);
+    try {
+      const key = ds.metadata?.local_file_key || ds.id;
+      const blob = await browserDatasetStorage.getFile(key);
+      if (!blob) {
+        setPreviewError('Local file not found in IndexedDB on this browser.');
+        return;
+      }
+      const file = new File([blob], ds.original_filename, { type: blob.type });
+      const parsed = await parseDatasetFile(file);
+      setPreviewParsed(parsed);
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : 'Unable to preview dataset.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
   const openEditModal = () => {
     setEditForm({
@@ -145,7 +243,52 @@ export function ProjectDetail({
               <StatCard title="Dataset" value={project.datasetName.split('.')[0]} icon={<span>📊</span>} />
               <StatCard title="Last Modified" value={project.lastModified} icon={<span>🕒</span>} />
               <StatCard title="Status" value={project.status} icon={<span>✓</span>} />
+              <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
             </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
 
             <div className="project-detail__section">
               <h3>Recent Activity</h3>
@@ -153,8 +296,98 @@ export function ProjectDetail({
                 title="No recent activity"
                 description="This project doesn't have any recent runs or modifications."
               />
+              <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
+        ) : null}
+      </Modal>
+    </div>
+            <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
         );
       case 'README':
         return (
@@ -165,7 +398,52 @@ export function ProjectDetail({
                 <p className="project-readme__sub">
                   Document goals, dataset notes, hyperparameters, and experiment findings for this project.
                 </p>
-              </div>
+                <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
               {onUpdateProject && !isEditingReadme && (
                 <div className="project-readme__actions">
                   <button
@@ -187,9 +465,99 @@ export function ProjectDetail({
                       🗑 Delete README
                     </button>
                   )}
-                </div>
-              )}
+                  <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
             </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+              )}
+              <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
 
             {readmeError && (
               <p className="projects-form-error" role="alert">
@@ -220,8 +588,98 @@ export function ProjectDetail({
                   >
                     {readmeSaving ? 'Saving...' : 'Save README'}
                   </button>
-                </div>
-              </div>
+                  <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+                <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
             ) : project.readme ? (
               <div className="project-readme__content">{project.readme}</div>
             ) : (
@@ -243,9 +701,568 @@ export function ProjectDetail({
                 }
               />
             )}
+            <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
+        ) : null}
+      </Modal>
+    </div>
         );
-      case 'Datasets':
+      case 'Datasets': {
+        const unattached = allDatasets.filter(
+          (d) => !projectDatasets.some((pd) => pd.id === d.id),
+        );
+        return (
+          <div className="project-detail__section" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>Project Datasets ({projectDatasets.length})</h3>
+                <p style={{ margin: '0.25rem 0 0', fontSize: '0.8rem', color: 'var(--color-text-tertiary)' }}>
+                  Attach datasets from your Data Hub, preview rows, or detach them without deleting the original file.
+                </p>
+                <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                <select
+                  className="form-input"
+                  style={{ minWidth: '210px' }}
+                  value={selectedAttachId}
+                  onChange={(e) => setSelectedAttachId(e.target.value)}
+                >
+                  <option value="">Select dataset to attach...</option>
+                  {unattached.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.file_format.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={!selectedAttachId}
+                  onClick={() => void handleAttachDataset()}
+                >
+                  + Attach
+                </button>
+                <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+              <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+
+            {datasetError && <p className="projects-form-error" role="alert">{datasetError}</p>}
+
+            {datasetsLoading ? (
+              <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Loading datasets...</p>
+            ) : projectDatasets.length === 0 ? (
+              <EmptyState
+                title="No datasets attached"
+                description="Attach a dataset above or import one in the Datasets & Data Hub page."
+                action={
+                  <button className="btn-primary" onClick={() => onNavigate('datasets')}>
+                    Go to Datasets Hub
+                  </button>
+                }
+              />
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
+                {projectDatasets.map((ds) => (
+                  <div
+                    key={ds.id}
+                    style={{
+                      padding: '1rem',
+                      background: 'var(--color-bg-primary)',
+                      border: '1px solid var(--color-surface-border)',
+                      borderRadius: '10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.65rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ color: '#fff', fontSize: '0.95rem' }}>{ds.name}</strong>
+                      <span style={{ fontSize: '0.72rem', color: 'var(--color-accent)', fontWeight: 600 }}>
+                        {ds.file_format.toUpperCase()}
+                      </span>
+                      <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                      <span>{ds.row_count.toLocaleString()} rows</span>
+                      <span>•</span>
+                      <span>{ds.column_count} cols</span>
+                      <span>•</span>
+                      <span>{formatBytes(ds.file_size_bytes)}</span>
+                      <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => void handlePreviewDataset(ds)}
+                      >
+                        Preview
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => onOpenWorkspace(project)}
+                      >
+                        Use in Workspace
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-danger"
+                        onClick={() => void handleDetachDataset(ds.id)}
+                      >
+                        Detach
+                      </button>
+                      <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+                    <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+                ))}
+                <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+            )}
+            <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+        );
+      }
       case 'EDA':
       case 'ML':
       case 'DL':
@@ -265,7 +1282,52 @@ export function ProjectDetail({
                 </button>
               }
             />
+            <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
+        ) : null}
+      </Modal>
+    </div>
         );
     }
   };
@@ -301,7 +1363,52 @@ export function ProjectDetail({
             <button className="btn-primary" onClick={() => onOpenWorkspace(project)}>
               Open Workspace
             </button>
+            <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
+        ) : null}
+      </Modal>
+    </div>
         }
       />
 
@@ -315,7 +1422,52 @@ export function ProjectDetail({
             {tab}
           </button>
         ))}
-      </div>
+        <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
 
       <div className="project-detail__content">{renderTabContent()}</div>
 
@@ -345,7 +1497,52 @@ export function ProjectDetail({
             value={editForm.name}
             onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
           />
-        </div>
+          <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
         <div className="form-group">
           <label htmlFor="detailDesc">Description</label>
           <textarea
@@ -355,7 +1552,52 @@ export function ProjectDetail({
             value={editForm.description}
             onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
           />
-        </div>
+          <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
         <div className="form-group">
           <label htmlFor="detailType">Project Type</label>
           <select
@@ -368,7 +1610,52 @@ export function ProjectDetail({
             <option value="ML">ML</option>
             <option value="DL">DL</option>
           </select>
-        </div>
+          <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
         <div className="form-group">
           <label htmlFor="detailStatus">Status</label>
           <select
@@ -381,7 +1668,52 @@ export function ProjectDetail({
             <option value="In Progress">In Progress</option>
             <option value="Completed">Completed</option>
           </select>
-        </div>
+          <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
       </Modal>
 
       <Modal
@@ -427,7 +1759,97 @@ export function ProjectDetail({
             autoFocus
           />
           {deleteError && <p className="projects-form-error" role="alert">{deleteError}</p>}
-        </div>
+          <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+      </Modal>
+      <Modal
+        isOpen={Boolean(previewDs)}
+        onClose={() => setPreviewDs(null)}
+        title={previewDs ? `Preview: ${previewDs.name}` : 'Dataset Preview'}
+      >
+        {previewLoading ? (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.85rem' }}>Reading local file...</p>
+        ) : previewError ? (
+          <p className="projects-form-error">{previewError}</p>
+        ) : previewParsed ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {previewParsed.columns.map((c) => (
+                <span key={c.name} style={{ fontSize: '0.72rem', padding: '2px 7px', borderRadius: '999px', background: 'rgba(232,168,92,0.12)', color: 'var(--color-accent)' }}>
+                  {c.name} ({c.type})
+                </span>
+              ))}
+            </div>
+            <div style={{ maxHeight: '300px', overflow: 'auto', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <thead>
+                  <tr>
+                    {previewParsed.columns.map((c) => (
+                      <th key={c.name} style={{ padding: '0.4rem 0.6rem', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.08)', color: 'var(--color-accent)' }}>
+                        {c.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewParsed.previewRows.slice(0, 15).map((row, idx) => (
+                    <tr key={idx}>
+                      {previewParsed.columns.map((c) => (
+                        <td key={c.name} style={{ padding: '0.4rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          {String(row[c.name] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

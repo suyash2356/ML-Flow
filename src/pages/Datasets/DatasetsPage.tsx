@@ -285,7 +285,7 @@ export function DatasetsPage({
         setLinkedProjectIds((prev) => [...prev, projectId]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update project association.');
+      setError(getErrorMessage(err, 'Failed to update project association.'));
     } finally {
       setProjectLinkBusy(false);
     }
@@ -299,7 +299,7 @@ export function DatasetsPage({
       setDatasets((prev) => prev.filter((d) => d.id !== deletingDataset.id));
       setDeletingDataset(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete dataset.');
+      setError(getErrorMessage(err, 'Failed to delete dataset.'));
     } finally {
       setDeleting(false);
     }

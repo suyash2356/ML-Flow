@@ -98,7 +98,7 @@ export async function softDeleteDataset(ownerId: string, dataset: DatasetRecord)
   const client = requireSupabase();
   const { error } = await client
     .from('datasets')
-    .update({ deleted_at: new Date().toISOString() })
+    .delete()
     .eq('id', dataset.id)
     .eq('owner_id', ownerId);
 
@@ -167,12 +167,9 @@ export async function attachDatasetToProject(
   const client = requireSupabase();
   const { error } = await client
     .from('project_datasets')
-    .upsert(
-      { project_id: projectId, dataset_id: datasetId, owner_id: ownerId },
-      { onConflict: 'project_id,dataset_id', ignoreDuplicates: true },
-    );
+    .insert({ project_id: projectId, dataset_id: datasetId, owner_id: ownerId });
 
-  if (error) throw error;
+  if (error && error.code !== '23505') throw error;
 }
 
 export async function removeDatasetFromProject(
