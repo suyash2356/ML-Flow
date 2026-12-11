@@ -10,6 +10,7 @@ import { WorkspacePage } from './pages/Workspace/WorkspacePage';
 import { ProfilePage } from './pages/Profile/ProfilePage';
 import { SettingsPage } from './pages/Settings/SettingsPage';
 import { ProjectDetail } from './pages/Projects/ProjectDetail';
+import { AdminStudio } from './pages/Admin/AdminStudio';
 import { useAuth } from './components/Auth/AuthContext';
 import {
   createProject,
@@ -240,6 +241,10 @@ function App() {
         );
     }
   };
+
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+    return <AdminStudio />;
+  }
 
   if (activeNavId === 'workspace') {
     return (

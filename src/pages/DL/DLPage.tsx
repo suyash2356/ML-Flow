@@ -1,5 +1,4 @@
 import type { NavigationPage, Project } from '../../types';
-import { DL_STAGES, DL_ENCYCLOPEDIA_CARDS } from '../../config/dlData';
 import { LearningTemplatePage } from '../../components/Learning/LearningTemplatePage';
 
 interface DLPageProps {
@@ -18,10 +17,7 @@ export function DLPage({ onOpenWorkspace }: DLPageProps) {
         pageSubtitle="Design neural architectures, inspect multi-dimensional tensor flow, configure activation layers, and train deep models."
         categoryBadge="Phase 03 · Deep Representations"
         levelBadge="Advanced"
-        progressPercentage={20}
-        stages={DL_STAGES}
-        cards={DL_ENCYCLOPEDIA_CARDS}
-        defaultTab="arch-lab"
+        progressPercentage={0}
       />
     </div>
   );

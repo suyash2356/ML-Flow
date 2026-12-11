@@ -1,4 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useAuth } from '../Auth/AuthContext';
+import {
+  fetchPublishedTrackBundle,
+  fetchUserLessonProgress,
+  type LearningDiagramRow,
+  type LearningPlaygroundRow,
+} from '../../services/learning';
 import type {
   LearningStage,
   EncyclopediaCardData,
@@ -14,7 +21,7 @@ import { LearningPathRail } from './LearningPathRail';
 import { AlgorithmCard } from './AlgorithmCard';
 import { AlgorithmDetailPanel } from './AlgorithmDetailPanel';
 import { GuidedProjectWizard } from './GuidedProjectWizard';
-import { ArchitectureDesignLab } from './ArchitectureDesignLab';
+import { ResourcesTab } from './ResourcesTab';
 import { CommunityInContext } from './CommunityInContext';
 import { AssessmentSection } from './AssessmentSection';
 import './LearningTemplatePage.css';
@@ -26,9 +33,9 @@ interface LearningTemplatePageProps {
   categoryBadge: string;
   levelBadge: string;
   progressPercentage: number;
-  stages: LearningStage[];
-  cards: EncyclopediaCardData[];
-  defaultTab?: 'roadmap' | 'encyclopedia' | 'wizard' | 'arch-lab' | 'community' | 'assessment';
+  stages?: LearningStage[];
+  cards?: EncyclopediaCardData[];
+  defaultTab?: 'roadmap' | 'encyclopedia' | 'wizard' | 'resources' | 'community' | 'assessment';
   onOpenWorkspace?: (project: Project, options?: { readOnly?: boolean; returnTo?: NavigationPage }) => void;
 }
 
@@ -39,12 +46,106 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
   categoryBadge,
   levelBadge,
   progressPercentage,
-  stages,
-  cards,
+  stages: propStages,
+  cards: propCards,
   defaultTab = 'roadmap',
   onOpenWorkspace,
 }) => {
-  const [activeTab, setActiveTab] = useState<'roadmap' | 'encyclopedia' | 'wizard' | 'arch-lab' | 'community' | 'assessment'>(defaultTab);
+  const { session } = useAuth();
+  const [liveTrackId, setLiveTrackId] = useState('');
+  const [liveStages, setLiveStages] = useState<LearningStage[]>(propStages ?? []);
+  const [liveCards, setLiveCards] = useState<EncyclopediaCardData[]>(propCards ?? []);
+  const [livePlaygrounds, setLivePlaygrounds] = useState<LearningPlaygroundRow[]>([]);
+  const [liveDiagrams, setLiveDiagrams] = useState<LearningDiagramRow[]>([]);
+  const [loadingTrack, setLoadingTrack] = useState(!propStages || !propCards);
+  const [trackError, setTrackError] = useState('');
+
+  useEffect(() => {
+    if (propStages && propCards) return;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      setLoadingTrack(true);
+      setTrackError('');
+      try {
+        const [bundle, completedLessons] = await Promise.all([
+          fetchPublishedTrackBundle(category),
+          session?.user.id ? fetchUserLessonProgress(session.user.id) : Promise.resolve(new Set<string>()),
+        ]);
+        if (!active) return;
+        if (!bundle) {
+          setLiveTrackId('');
+          setLiveStages([]);
+          setLiveCards([]);
+          return;
+        }
+        setLiveTrackId(bundle.track.id);
+        const mappedStages: LearningStage[] = bundle.stages.map((st) => ({
+          id: st.id as LearningStage['id'],
+          title: st.title,
+          subtitle: st.subtitle || '',
+          modules: bundle.lessons
+            .filter((l) => l.stage_id === st.id)
+            .map((l) => ({
+              id: l.id,
+              title: l.title,
+              category,
+              stageId: st.id as LearningStage['id'],
+              difficulty: l.difficulty as LearningModuleNode['difficulty'],
+              estimatedMinutes: l.estimated_minutes,
+              completed: completedLessons.has(l.id),
+              locked: false,
+              encyclopediaId: l.concept_id ?? '',
+            })),
+        }));
+        const mappedCards: EncyclopediaCardData[] = bundle.concepts.map((c) => ({
+          id: c.id,
+          stageId: 'stage-1' as EncyclopediaCardData['stageId'],
+          icon: '📘',
+          title: c.title,
+          category,
+          difficulty: c.difficulty as EncyclopediaCardData['difficulty'],
+          shortSummary: c.short_description || '',
+          whenToUse: '',
+          intuition: '',
+          mathFormula: '',
+          mathExplanation: '',
+          pros: [],
+          cons: [],
+          tags: c.tags ?? [],
+          codeSnippet: '',
+          codeLanguage: 'python',
+          interactiveLabType: undefined,
+          content: {
+            whatItIs: c.short_description || '',
+            whyItExists: '',
+            howItWorks: { steps: [] },
+            whenToUse: { useCases: [], avoidWhen: [], alternatives: [] },
+            pitfalls: [],
+            playground: { title: '', description: '', params: [], chartType: 'distribution' },
+            realProjectCTA: { label: 'Open in Workspace', templateType: category },
+          },
+        }));
+        setLiveStages(mappedStages);
+        setLiveCards(mappedCards);
+        setLivePlaygrounds(bundle.playgrounds);
+        setLiveDiagrams(bundle.diagrams);
+      } catch (err) {
+        if (active) {
+          setTrackError(err instanceof Error ? err.message : 'Unable to load learning content.');
+        }
+      } finally {
+        if (active) setLoadingTrack(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [category, propStages, propCards, session?.user.id]);
+
+  const stages = propStages ?? liveStages;
+  const cards = propCards ?? liveCards;
+  const [activeTab, setActiveTab] = useState<'roadmap' | 'encyclopedia' | 'wizard' | 'resources' | 'community' | 'assessment'>(defaultTab);
   const [selectedModuleId, setSelectedModuleId] = useState<string>('m1');
   const [selectedCard, setSelectedCard] = useState<EncyclopediaCardData | null>(null);
 
@@ -120,10 +221,10 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
               ⚡ Guided Project Builder
             </button>
             <button
-              className={`sec-tab-btn ${activeTab === 'arch-lab' ? 'active' : ''}`}
-              onClick={() => setActiveTab('arch-lab')}
+              className={`sec-tab-btn ${activeTab === 'resources' ? 'active' : ''}`}
+              onClick={() => setActiveTab('resources')}
             >
-              🛠️ Architecture Lab
+              📚 Resources
             </button>
             <button
               className={`sec-tab-btn ${activeTab === 'community' ? 'active' : ''}`}
@@ -141,12 +242,18 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
 
           {/* TAB 1: LEARNING ROADMAP */}
           {activeTab === 'roadmap' && (
-            <LearningPathRail
-              stages={stages}
-              cards={cards}
-              activeModuleId={selectedModuleId}
-              onSelectModule={handleSelectModule}
-            />
+            loadingTrack ? (
+              <p style={{ color: '#99a2b4', fontSize: '0.85rem' }}>Loading {category} curriculum...</p>
+            ) : trackError ? (
+              <p style={{ color: '#fca5a5', fontSize: '0.85rem' }}>{trackError}</p>
+            ) : (
+              <LearningPathRail
+                stages={stages}
+                cards={cards}
+                activeModuleId={selectedModuleId}
+                onSelectModule={handleSelectModule}
+              />
+            )
           )}
 
           {/* TAB 1: ENCYCLOPEDIA */}
@@ -222,6 +329,41 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
                   </div>
                 )}
               </div>
+
+              {(livePlaygrounds.length > 0 || liveDiagrams.length > 0) && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1.25rem' }}>
+                  {livePlaygrounds.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      <h4 style={{ margin: 0, color: '#edf0f5', fontSize: '0.95rem' }}>🎛️ Interactive Playgrounds</h4>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.75rem' }}>
+                        {livePlaygrounds.map((pg) => (
+                          <div key={pg.id} style={{ padding: '0.9rem', background: '#141a26', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px' }}>
+                            <strong style={{ color: '#e8a85c', fontSize: '0.88rem' }}>{pg.title}</strong>
+                            <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', color: '#99a2b4' }}>
+                              Component: {pg.component_key}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {liveDiagrams.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      <h4 style={{ margin: 0, color: '#edf0f5', fontSize: '0.95rem' }}>📐 Architecture &amp; Diagrams</h4>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '0.75rem' }}>
+                        {liveDiagrams.map((dg) => (
+                          <div key={dg.id} style={{ padding: '0.9rem', background: '#141a26', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px' }}>
+                            <strong style={{ color: '#e8a85c', fontSize: '0.88rem' }}>{dg.title}</strong>
+                            <pre style={{ margin: '0.5rem 0 0', padding: '0.6rem', background: '#0b1018', borderRadius: '6px', color: '#cbd5e1', fontSize: '0.75rem', overflowX: 'auto' }}>
+                              {dg.diagram_source}
+                            </pre>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -236,9 +378,9 @@ export const LearningTemplatePage: React.FC<LearningTemplatePageProps> = ({
             />
           )}
 
-          {/* TAB 3: ARCHITECTURE / DESIGN LAB */}
-          {activeTab === 'arch-lab' && (
-            <ArchitectureDesignLab />
+          {/* TAB 3: RESOURCES */}
+          {activeTab === 'resources' && (
+            <ResourcesTab trackId={liveTrackId} />
           )}
 
           {/* TAB 4: COMMUNITY IN CONTEXT */}

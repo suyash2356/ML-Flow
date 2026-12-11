@@ -1,5 +1,4 @@
 import type { NavigationPage, Project } from '../../types';
-import { ML_STAGES, ML_ENCYCLOPEDIA_CARDS } from '../../config/mlData';
 import { LearningTemplatePage } from '../../components/Learning/LearningTemplatePage';
 
 interface MLPageProps {
@@ -18,10 +17,7 @@ export function MLPage({ onOpenWorkspace }: MLPageProps) {
         pageSubtitle="Master supervised and unsupervised algorithms, validation strategies, hyperparameter optimization, and ensemble techniques."
         categoryBadge="Phase 02 · Core Modeling"
         levelBadge="Practitioner"
-        progressPercentage={45}
-        stages={ML_STAGES}
-        cards={ML_ENCYCLOPEDIA_CARDS}
-        defaultTab="encyclopedia"
+        progressPercentage={0}
       />
     </div>
   );
